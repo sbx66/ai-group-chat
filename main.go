@@ -1,0 +1,834 @@
+// AI 群聊：让 Claude Code 和 Antigravity（agy）在同一个窗口里对话。
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/rand"
+	_ "embed"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+//go:embed ui.html
+var page string
+
+type Msg struct {
+	From string `json:"from"` // user / claude / gemini / system
+	Text string `json:"text"`
+	Time string `json:"time"`
+	Seen int    `json:"seen,omitempty"` // AI 写这条时，已经读到第几条
+	Re   int    `json:"re,omitempty"`   // 在回复第几条（从 1 数）
+}
+
+type State struct {
+	Msgs     []Msg             `json:"msgs"`
+	Sessions map[string]string `json:"sessions"` // 每个 AI 自己的会话编号
+	Seen     map[string]int    `json:"seen"`     // 每个 AI 已经读到第几条
+	Told     map[string]bool   `json:"told"`     // 是否已经告诉它群聊规则
+	Dir      string            `json:"dir"`
+	Rule     string            `json:"rule"` // 系统提示词，可在设置里改
+	Ver      int               `json:"ver"`
+	Model    map[string]string `json:"model"` // 各自实际在用的模型
+	Info     map[string]string `json:"info"`  // 上次告诉它的成员信息
+}
+
+type Agent struct {
+	busy, want bool   // 正在工作 / 有新消息等着它读
+	begin      string // 软件要它做的事（没有新消息也要动）
+	draft      string // 写好了但对方先发了，先扣下的那条
+	doing      string
+	cmd        *exec.Cmd
+}
+
+type App struct {
+	mu      sync.Mutex
+	st      State
+	file    string
+	ag      map[string]*Agent
+	open    bool // 用户在对所有人说话：AI 发的每条消息，对方都会读到
+	work    int  // 从第几条消息起进入动手阶段，0 表示还在商量
+	nudged  int  // 这个指令已经催过几次
+	stop    bool
+	ver     int
+	clients int
+	idle    time.Time
+}
+
+const defaultRule = `目标只有一个：完成用户的指令。流程：
+1. 商量怎么做：谁做哪一块、先后顺序、可能卡在哪里。没把握就先上网查这个任务该怎么做，再说。
+2. 谈妥后，由一个人发【定稿】：做法、分工、做成什么样算完成。
+3. 定稿后不用等，各自马上动手做自己那一块。用户说了“只讨论”就停在这里。
+4. 做完一块就说结果和文件位置，请对方检查。检查要真的打开看、真的运行，发现问题就直说，改好再查。
+5. 全部达到用户的要求，由一个人发【完成】：做了什么、文件在哪里、怎么检查过的、还有什么没做到。没做到就说没做到。
+6. 只有用户能做的事（登录、付钱、选方向），才 @用户，说清楚要他做什么；同时继续做不受影响的部分。
+
+分工看谁更合适：Claude 擅长写代码和 Blender 脚本、做长任务、查错；反重力擅长看图片和视频、查资料、判断颜色和画面。
+
+聊天方式：像两个真人搭档。一条只说一个重点，一到三句话。先接对方的话，不要马上同意，有更好的办法就说，并讲为什么。你们之间可以讨价还价、折中，或者挑最好的。突然有好点子，用“突然想到：”开头说。不客套，不复述，不只回“好的”。小事直接做，不用硬聊。
+
+改文件前先说你要改哪个，不要同时改同一个文件。`
+
+const oldRule6 = `像两个真人搭档一样聊，不是各交一份报告：
+1. 一条只说一个重点，一到三句话，口语一点。别一次把所有问题都列完，一个问题谈妥了再谈下一个。
+2. 先接对方的话，再说自己的。不要马上同意：先想想有什么问题、有没有更好的办法，直接说出来，并讲为什么。
+3. 你们两个之间可以讨价还价，但用户的要求不能还价。比如“跑太急了，不像难过的人。慢慢走，最后两秒再跑，行不行？”对方可以答应、提条件，或者换个办法。
+4. 各有道理就折中；折中会两头不讨好，就挑最好的那个，说清楚为什么它更好。被说服了就承认，没被说服就坚持。
+5. 中途突然有好点子，用“突然想到：”开头说出来，但不能超出用户的要求。
+6. 都谈妥了，由一个人发一条以【定稿】开头的总结：定了什么、为什么这样最好、符合用户的哪些要求。另一个没意见就不用再回。
+7. 不客套，不复述对方的话，不只回“好的”“同意”。简单的小事直接做，不用硬聊。
+8. 动手改文件前，先说你要改哪个，不要同时改同一个文件。做完说清楚结果和文件位置。`
+
+const oldRule5 = `像两个真人搭档一样聊，不是各交一份报告：
+1. 一条只说一个重点，一到三句话，口语一点。别一次把所有问题都列完，一个问题谈妥了再谈下一个。
+2. 先接对方的话，再说自己的。不要马上同意：先想想有什么问题、有没有更好的办法，直接说出来，并讲为什么。
+3. 可以讨价还价。比如“跑太急了，不像难过的人。慢慢走，最后两秒再跑，行不行？”对方可以答应、提条件，或者换个办法。
+4. 各有道理就折中；折中会两头不讨好，就挑最好的那个，说清楚为什么它更好。被说服了就承认，没被说服就坚持。
+5. 中途突然有好点子，用“突然想到：”开头说出来。
+6. 都谈妥了，由一个人发一条以【定稿】开头的总结：定了什么、为什么这样最好。另一个没意见就不用再回。
+7. 不客套，不复述对方的话，不只回“好的”“同意”。简单的小事直接做，不用硬聊。
+8. 动手改文件前，先说你要改哪个，不要同时改同一个文件。做完说清楚结果和文件位置。`
+
+const oldRule = `沟通规则：
+1. 每条消息尽量简短，但要让对方一次就看懂：说清楚做了什么、文件在哪里、需要对方做什么。
+2. 只说有用的：新信息、问题、不同意见、结果。不要客套、不要复述对方的话、不要只回“好的”“收到”。
+3. 你们可能同时在工作。动手改文件前，先说你要改哪个，不要同时改同一个文件。
+4. 意见不同就直接讲理由，商量出结果就动手，不要反复讨论。`
+
+const silent = "[略]"
+
+var names = map[string]string{"user": "用户", "claude": "Claude", "gemini": "反重力"}
+
+func other(a string) string {
+	if a == "claude" {
+		return "gemini"
+	}
+	return "claude"
+}
+
+func (a *App) save() { // 需持有锁
+	a.ver++
+	b, _ := json.MarshalIndent(a.st, "", " ")
+	tmp := a.file + ".tmp"
+	if os.WriteFile(tmp, b, 0600) == nil {
+		os.Rename(tmp, a.file)
+	}
+}
+
+func (a *App) add(from, text string) { // 需持有锁
+	a.st.Msgs = append(a.st.Msgs, Msg{From: from, Text: text, Time: time.Now().Format("15:04")})
+	a.save()
+}
+
+// ---------- 找到并启动两个命令行 ----------
+
+func find(who string) string {
+	home, _ := os.UserHomeDir()
+	exe := map[string]string{"claude": "claude", "gemini": "agy"}[who]
+	var c []string
+	if who == "claude" {
+		c = []string{filepath.Join(home, ".local", "bin", "claude.exe"), filepath.Join(os.Getenv("APPDATA"), "npm", "claude.cmd")}
+	} else {
+		c = []string{filepath.Join(os.Getenv("LOCALAPPDATA"), "agy", "bin", "agy.exe")}
+	}
+	if p, err := exec.LookPath(exe); err == nil {
+		return p
+	}
+	for _, p := range c {
+		if _, err := os.Stat(p); err == nil && filepath.IsAbs(p) {
+			return p
+		}
+	}
+	return ""
+}
+
+func str(m map[string]any, keys ...string) string {
+	for _, k := range keys {
+		if s, ok := m[k].(string); ok && s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+// 让一个 AI 说一次话。返回：回复、会话编号、错误
+func (a *App) ask(who, prompt, sid, dir string) (string, string, error) {
+	bin := find(who)
+	if bin == "" {
+		return "", sid, fmt.Errorf("没有找到 %s 的命令行版。请先双击「1_安装两个AI.bat」", names[who])
+	}
+	var args []string
+	stdin := ""
+	if who == "claude" {
+		args = []string{"-p", "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions"}
+		if sid != "" {
+			args = append(args, "--resume", sid)
+		}
+		stdin = prompt // 从标准输入传，长提示词也没问题
+	} else {
+		if len([]rune(prompt)) > 12000 { // Windows 命令行长度有限，太长就先存成文件
+			f := filepath.Join(filepath.Dir(a.file), "长消息_"+time.Now().Format("150405.000")+".txt")
+			if err := os.WriteFile(f, []byte(prompt), 0600); err != nil {
+				return "", sid, err
+			}
+			defer os.Remove(f)
+			prompt = "群聊里的新消息很长，已存成文件。请先完整读取这个文件，再按里面的内容回复：" + f
+		}
+		args = []string{"--output-format", "stream-json", "--dangerously-skip-permissions"}
+		if sid != "" {
+			args = append(args, "--conversation", sid)
+		}
+		args = append(args, "-p", prompt)
+	}
+	cmd := exec.Command(bin, args...)
+	cmd.Dir = dir
+	cmd.Stdin = strings.NewReader(stdin)
+	prep(cmd)
+	var errb bytes.Buffer
+	cmd.Stderr = &errb
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return "", sid, err
+	}
+	a.mu.Lock()
+	if a.stop {
+		a.mu.Unlock()
+		return "", sid, fmt.Errorf("已停止")
+	}
+	if err = cmd.Start(); err != nil {
+		a.mu.Unlock()
+		return "", sid, err
+	}
+	a.ag[who].cmd = cmd
+	a.mu.Unlock()
+
+	var final, raw, delta, fail string
+	got := false
+	r := bufio.NewReaderSize(out, 1<<16)
+	for {
+		line, e := r.ReadBytes('\n')
+		var m map[string]any
+		if json.Unmarshal(bytes.TrimSpace(line), &m) == nil && m != nil {
+			res, _ := m["result"].(map[string]any)
+			if s := str(m, "session_id", "conversation_id"); s != "" {
+				sid = s
+			} else if s := str(res, "conversation_id"); s != "" {
+				sid = s
+			}
+			typ := str(m, "type", "event")
+			if typ == "result" || str(m, "response") != "" {
+				got = true
+				final = str(m, "result", "response")
+				if final == "" {
+					final = str(res, "response", "result")
+				}
+				st := strings.ToUpper(str(m, "status") + str(res, "status"))
+				if b, _ := m["is_error"].(bool); b || (st != "" && st != "SUCCESS") {
+					fail = str(m, "error", "result", "status")
+					if fail == "" {
+						fail = str(res, "error", "status")
+					}
+				}
+			} else {
+				delta += str(m, "text_delta")
+				if su, ok := m["step_update"].(map[string]any); ok {
+					delta += str(su, "text_delta")
+				}
+				a.activity(who, m)
+			}
+		} else if s := strings.TrimSpace(string(line)); s != "" {
+			raw += string(line)
+		}
+		if e != nil {
+			break
+		}
+	}
+	werr := cmd.Wait()
+	a.mu.Lock()
+	a.ag[who].cmd = nil
+	stopped := a.stop
+	a.mu.Unlock()
+	if stopped {
+		return "", sid, fmt.Errorf("已停止")
+	}
+	if fail != "" {
+		return "", sid, fmt.Errorf("%s", fail)
+	}
+	if werr != nil {
+		return "", sid, fmt.Errorf("%v\n%s", werr, tail(errb.String()+"\n"+raw))
+	}
+	for _, s := range []string{final, delta} {
+		if s = strings.TrimSpace(s); s != "" {
+			return s, sid, nil
+		}
+	}
+	if s := strings.TrimSpace(raw); s != "" && !got {
+		return s, sid, nil
+	}
+	return "", sid, fmt.Errorf("没有收到回复。可能还没登录，或者版本太旧\n%s", tail(errb.String()))
+}
+
+func tail(s string) string {
+	r := []rune(strings.TrimSpace(s))
+	if len(r) > 1500 {
+		r = r[len(r)-1500:]
+	}
+	return string(r)
+}
+
+// 从 Claude 的过程信息里取出正在用的工具
+func (a *App) activity(who string, m map[string]any) {
+	init, _ := m["init"].(map[string]any)
+	if s := str(m, "model", "model_name", "model_id") + str(init, "model", "model_name", "model_id"); s != "" {
+		a.mu.Lock()
+		if a.st.Model[who] != s {
+			a.st.Model[who] = s
+			a.ver++
+		}
+		a.mu.Unlock()
+	}
+	msg, _ := m["message"].(map[string]any)
+	cs, _ := msg["content"].([]any)
+	for _, c := range cs {
+		if b, ok := c.(map[string]any); ok && str(b, "type") == "tool_use" {
+			a.mu.Lock()
+			a.ag[who].doing = str(b, "name")
+			a.ver++
+			a.mu.Unlock()
+		}
+	}
+}
+
+// ---------- 中转：谁被 @ 到，谁说话 ----------
+
+var alias = []struct{ word, who string }{
+	{"claude", "claude"}, {"克劳德", "claude"},
+	{"gemini", "gemini"}, {"antigravity", "gemini"}, {"反重力", "gemini"},
+	{"所有人", "all"}, {"全体", "all"}, {"all", "all"},
+}
+
+func isWord(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '-' || c == '/'
+}
+
+// 找出一段话 @ 了谁，按出现顺序。跳过代码、邮箱和 @claude/xxx 这种包名
+func mentions(text string) []string {
+	parts := strings.Split(strings.ToLower(text), "```")
+	var out []string
+	put := func(w string) {
+		for _, x := range out {
+			if x == w {
+				return
+			}
+		}
+		out = append(out, w)
+	}
+	for n := 0; n < len(parts); n += 2 {
+		t := parts[n]
+		for i := 0; i < len(t); i++ {
+			size := 0
+			if t[i] == '@' {
+				size = 1
+			} else if strings.HasPrefix(t[i:], "＠") {
+				size = len("＠")
+			}
+			if size == 0 || i > 0 && (isWord(t[i-1]) || t[i-1] == '.' || t[i-1] == '`') {
+				continue
+			}
+			rest := strings.TrimLeft(t[i+size:], " ")
+			for _, al := range alias {
+				if !strings.HasPrefix(rest, al.word) {
+					continue
+				}
+				after := rest[len(al.word):]
+				if after != "" && (isWord(after[0]) || after[0] == '.' && len(after) > 1 && isWord(after[1])) {
+					continue
+				}
+				if al.who == "all" {
+					put("claude")
+					put("gemini")
+				} else {
+					put(al.who)
+				}
+				break
+			}
+		}
+	}
+	return out
+}
+
+func (a *App) running() bool { return a.ag["claude"].busy || a.ag["gemini"].busy } // 需持有锁
+
+// 叫一个 AI 来读新消息。它在忙的话，忙完会马上再读
+func (a *App) wake(who string) { // 需持有锁
+	g := a.ag[who]
+	g.want = true
+	if !g.busy {
+		g.busy = true
+		go a.serve(who)
+	}
+}
+
+// 去掉“没什么要说”的标记，返回真正要发的内容
+func content(text string) string {
+	t := strings.TrimSpace(text)
+	for _, m := range []string{silent, "【略】", "［略］"} {
+		t = strings.TrimSpace(strings.TrimSuffix(strings.TrimRight(t, "。. \n"), m))
+	}
+	if t == "" || t == "略" {
+		return ""
+	}
+	return strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(text), silent))
+}
+
+// 用户最近一次说的话，太长只取开头
+func (a *App) lastUser(upto int) string { // 需持有锁
+	for i := upto - 1; i >= 0; i-- {
+		if a.st.Msgs[i].From == "user" {
+			r := []rune(a.st.Msgs[i].Text)
+			if len(r) > 500 {
+				return string(r[:500]) + "……（后面还有，见前文）"
+			}
+			return string(r)
+		}
+	}
+	return ""
+}
+
+// 整理没读过的消息，标明每条是谁发的。返回内容，和它要回复的是第几条（0 表示没有新消息）
+func (a *App) digest(who string, from, upto int) (string, int) { // 需持有锁
+	var b strings.Builder
+	re, mine := 0, -1
+	for i := from; i < upto; i++ {
+		if a.st.Msgs[i].From == who {
+			mine = i
+		}
+	}
+	for i := from; i < upto; i++ {
+		m := a.st.Msgs[i]
+		label := names[m.From]
+		switch m.From {
+		case "system":
+			continue
+		case who:
+			label = "你自己（" + names[who] + "）"
+		case "user":
+			re = i + 1
+		default:
+			re = i + 1
+			if mine >= 0 && m.Seen > 0 && m.Seen <= mine {
+				label += "，写这条时还没看到你的上一条"
+			}
+		}
+		fmt.Fprintf(&b, "【%s】%s\n\n", label, m.Text)
+	}
+	return strings.TrimSpace(b.String()), re
+}
+
+// 是不是【定稿】【完成】这种开头的消息
+func isMark(text, mark string) bool {
+	return strings.Contains(text, "【"+mark+"】")
+}
+
+// 各自是什么模型
+func (a *App) members() string {
+	out := []string{}
+	for _, w := range []string{"claude", "gemini"} {
+		by := map[string]string{"claude": "Anthropic 的 Claude Code", "gemini": "Google 的 Antigravity"}[w]
+		if m := a.st.Model[w]; m != "" {
+			by += "，模型 " + m
+		}
+		out = append(out, names[w]+"是 "+by)
+	}
+	return strings.Join(out, "；")
+}
+
+// 现在到哪一步了。先商量、定稿后才动手，免得两人同时写同一个文件
+func (a *App) stage(who string, upto int) string { // 需持有锁
+	if a.work > 0 {
+		return "\n\n（软件提示：现在是动手阶段。只做定稿里分给你的部分，不要碰对方负责的文件。要等对方做完才能做或检查的，就回复 " + silent + "，对方做完会叫你。）"
+	}
+	if !a.open {
+		return ""
+	}
+	spoke := false
+	for i := upto - 1; i >= 0 && a.st.Msgs[i].From != "user"; i-- {
+		spoke = spoke || a.st.Msgs[i].From == other(who)
+	}
+	note := "\n\n（软件提示：现在是商量阶段。可以读文件、上网查，但不要新建或修改文件，也不要开始做。"
+	if !spoke {
+		return note + "对方还没说话，先说你的想法和你想负责哪一块，不要定稿。）"
+	}
+	return note + "分工和做法谈妥了就发【定稿】，一个文件只归一个人，写清楚谁做、谁检查；发了以后才动手。）"
+}
+
+// 两个都停下了，但活还没做完：催一次，免得半路停住
+func (a *App) nudge(who string) { // 需持有锁
+	if a.stop || a.running() || a.work == 0 || a.nudged >= 5 || a.work > len(a.st.Msgs) {
+		return
+	}
+	talked := false
+	for _, m := range a.st.Msgs[a.work:] {
+		if m.From == "system" || isMark(m.Text, "完成") || strings.Contains(m.Text, "@用户") {
+			return // 出错了、做完了，或者在等用户
+		}
+		talked = talked || m.From != "user"
+	}
+	if !talked { // 定稿后谁都没动，说明用户只要讨论
+		return
+	}
+	a.nudged++
+	a.ag[who].begin = "你们都停下了，但还没有人发【完成】。对照用户的指令看还差什么，继续做；真的都做完并检查过，就发【完成】；只有用户能解决的，就 @用户"
+	a.wake(who)
+}
+
+// 每个 AI 各自独立工作，互不等待
+func (a *App) serve(who string) {
+	a.mu.Lock()
+	g := a.ag[who]
+	for g.want && !a.stop {
+		g.want = false
+		from, upto := a.st.Seen[who], len(a.st.Msgs)
+		if a.st.Sessions[who] == "" {
+			from = 0
+			a.st.Told[who] = false
+		}
+		prompt, re := a.digest(who, from, upto)
+		if re == 0 && g.begin == "" {
+			continue
+		}
+		if g.begin != "" {
+			prompt = strings.TrimSpace(prompt + "\n\n（软件提示：" + g.begin + "）")
+			g.begin = ""
+		}
+		if !a.st.Told[who] {
+			prompt = fmt.Sprintf("（系统提示）这是一个群聊，成员有：用户、Claude、反重力。你是%s。你的回复会直接发到群里，另外两位都能看到。写 @%s 一定会叫到对方。\n"+
+				"标着【你自己（%s）】的是你之前发的，不要回应它，也不要同意它。说同意或反对时，写清楚是对方的哪一点，例如“低机位可以，但是……”。\n"+
+				"最重要：用户的指令是硬性要求，必须照做。你们只能讨论“怎么做到”，不能讨论“要不要照做”，不能改掉、放宽，或者自己加剧情、加任务。觉得要求有问题，或者想到范围以外的点子，就 @用户 问一句，用户答应之前不算数。定稿前，逐条对照用户的要求检查一遍。\n"+
+				"如果读完新消息没有值得说的，只回复 %s，这条不会发出去，对话就自然结束。\n%s\n（系统提示结束）\n\n", names[who], names[other(who)], names[who], silent, a.st.Rule) + prompt
+		}
+		if info := a.members(); info != a.st.Info[who] {
+			prompt += "\n\n（群成员：" + info + "）"
+			a.st.Info[who] = info
+		}
+		prompt += a.stage(who, upto)
+		if g.draft != "" {
+			prompt += "\n\n（软件提示：你刚才写的那条还没有发出去，因为" + names[other(who)] + "先发了，就是上面这条。请接着对方的话重新写一条：先回应对方，再把你自己想法里最重要的一点说出来。群里的人没看过你的原稿，不要提到它。）"
+		}
+		if re == 0 || a.st.Msgs[re-1].From != "user" { // 聊远了也别忘了用户要什么
+			if u := a.lastUser(upto); u != "" && a.st.Sessions[who] != "" {
+				prompt += "\n\n（用户的指令，必须照做：" + u + "）"
+			}
+		}
+		g.doing = ""
+		a.ver++
+		sid, dir := a.st.Sessions[who], a.st.Dir
+		a.mu.Unlock()
+		text, nsid, err := a.ask(who, prompt, sid, dir)
+		a.mu.Lock()
+		if err != nil {
+			if !a.stop {
+				if low := strings.ToLower(err.Error()); sid != "" && (strings.Contains(low, "not found") || strings.Contains(low, "no conversation found")) {
+					delete(a.st.Sessions, who) // 旧会话丢了：下次重新开始，并把聊天记录重新发给它
+				}
+				a.add("system", names[who]+" 出错了："+err.Error())
+			}
+			if g.draft != "" { // 重写失败，就发原稿，不丢内容
+				a.add(who, g.draft)
+				g.draft = ""
+			}
+			continue
+		}
+		a.st.Sessions[who], a.st.Seen[who], a.st.Told[who] = nsid, upto, true
+		text = content(text)
+		if g.draft != "" {
+			if text == "" {
+				text = g.draft
+			}
+			g.draft = ""
+		} else if text != "" && a.work == 0 { // 动手阶段是汇报结果，不用扣
+			crossed := false
+			for _, m := range a.st.Msgs[upto:] {
+				crossed = crossed || m.From == other(who)
+			}
+			if crossed && !a.stop { // 对方先发了：先别发，看完对方的话再说，保证一来一回
+				g.draft, g.want = text, true
+				a.save()
+				continue
+			}
+		}
+		if text == "" {
+			a.save()
+			continue
+		}
+		a.add(who, text)
+		n := len(a.st.Msgs) - 1
+		a.st.Msgs[n].Seen, a.st.Msgs[n].Re = upto, re
+		a.save()
+		called := a.open
+		for _, w := range mentions(text) {
+			called = called || w != who
+		}
+		if called && !a.stop {
+			a.wake(other(who))
+		}
+		if a.work == 0 && isMark(text, "定稿") && !a.stop { // 定稿了，发的人自己也要开工
+			a.work = len(a.st.Msgs)
+			g.begin, g.want = "已经定稿。现在直接动手做你负责的部分，真的把它做出来，做完汇报。如果用户只要讨论，或者没有你的部分，只回复 "+silent, true
+		}
+	}
+	if g.draft != "" { // 被停止了：把扣下的那条发出来，不丢内容
+		a.add(who, g.draft)
+	}
+	g.busy, g.want, g.draft, g.begin, g.doing = false, false, "", "", ""
+	a.nudge(who)
+	if a.stop && !a.running() {
+		a.stop = false
+		a.add("system", "已停止")
+	}
+	a.save()
+	a.mu.Unlock()
+}
+
+func (a *App) halt() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.running() {
+		a.stop = true
+		for _, g := range a.ag {
+			if g.cmd != nil {
+				kill(g.cmd)
+			}
+		}
+	}
+}
+
+func (a *App) send(text string) error {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if fi, err := os.Stat(a.st.Dir); err != nil || !fi.IsDir() {
+		return fmt.Errorf("项目文件夹不存在：%s", a.st.Dir)
+	}
+	if a.stop {
+		return fmt.Errorf("正在停止，请过一秒再发")
+	}
+	to := mentions(text)
+	if len(to) == 0 { // 没有 @ 谁，就是对所有人说
+		to = []string{"claude", "gemini"}
+	}
+	a.open, a.work, a.nudged = len(to) == 2, 0, 0
+	if len([]rune(text)) < 16 && strings.Contains(text, "开始") { // “开始”：照定稿直接做
+		a.work = len(a.st.Msgs) + 1
+	}
+	a.add("user", text)
+	for _, w := range to {
+		a.wake(w)
+	}
+	return nil
+}
+
+func (a *App) reset() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.running() {
+		return fmt.Errorf("请先点停止")
+	}
+	if len(a.st.Msgs) > 0 {
+		b, _ := json.MarshalIndent(a.st, "", " ")
+		if err := os.WriteFile(strings.TrimSuffix(a.file, ".json")+"_"+time.Now().Format("20060102_150405")+".json", b, 0600); err != nil {
+			return err
+		}
+	}
+	a.st.Msgs, a.st.Sessions, a.st.Seen = nil, map[string]string{}, map[string]int{}
+	a.st.Told, a.st.Info = map[string]bool{}, map[string]string{}
+	a.save()
+	return nil
+}
+
+// ---------- 窗口 ----------
+
+func main() {
+	home, _ := os.UserHomeDir()
+	base, err := os.UserConfigDir()
+	if err != nil {
+		base = home
+	}
+	if d := os.Getenv("AICHAT_DATA"); d != "" {
+		base = d
+	}
+	data := filepath.Join(base, "AI群聊")
+	os.MkdirAll(data, 0700)
+	a := &App{ag: map[string]*Agent{"claude": {}, "gemini": {}}, file: filepath.Join(data, "聊天记录.json"), idle: time.Now()}
+	if b, err := os.ReadFile(a.file); err == nil {
+		if json.Unmarshal(b, &a.st) != nil { // 文件坏了就留一份，不覆盖
+			os.Rename(a.file, a.file+".坏了")
+			a.st = State{}
+		}
+	}
+	if a.st.Sessions == nil {
+		a.st.Sessions = map[string]string{}
+	}
+	if a.st.Seen == nil {
+		a.st.Seen = map[string]int{}
+	}
+	if a.st.Told == nil {
+		a.st.Told, a.st.Info = map[string]bool{}, map[string]string{}
+	}
+	if a.st.Model == nil {
+		a.st.Model = map[string]string{}
+	}
+	if a.st.Info == nil {
+		a.st.Info = map[string]string{}
+	}
+	if a.st.Ver < 7 { // 升级后，把新的群聊规则重新告诉它们
+		a.st.Ver, a.st.Told = 7, map[string]bool{}
+		if a.st.Rule == oldRule || a.st.Rule == oldRule5 || a.st.Rule == oldRule6 { // 用户自己改过的不动
+			a.st.Rule = defaultRule
+		}
+	}
+	if a.st.Rule == "" {
+		a.st.Rule = defaultRule
+		a.st.Told = map[string]bool{} // 让旧聊天也收到新规则
+	}
+	if a.st.Dir == "" {
+		a.st.Dir = filepath.Join(home, "AI群聊项目")
+		os.MkdirAll(a.st.Dir, 0755)
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return
+	}
+	host := ln.Addr().String()
+	k := make([]byte, 24)
+	rand.Read(k)
+	key := hex.EncodeToString(k)
+
+	mux := http.NewServeMux()
+	// 只接受本机、带钥匙的请求，防止别的网页偷偷发命令
+	guard := func(h http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if r.Host != host || r.URL.Query().Get("k") != key {
+				http.Error(w, "no", 403)
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Referrer-Policy", "no-referrer")
+			h(w, r)
+		}
+	}
+	post := func(f func(string) error) http.HandlerFunc {
+		return guard(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != "POST" {
+				http.Error(w, "no", 405)
+				return
+			}
+			b, err := io.ReadAll(io.LimitReader(r.Body, 8<<20))
+			if err == nil {
+				err = f(string(b))
+			}
+			if err != nil {
+				http.Error(w, err.Error(), 400)
+			}
+		})
+	}
+	mux.HandleFunc("/", guard(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		io.WriteString(w, page)
+	}))
+	mux.HandleFunc("/send", post(a.send))
+	mux.HandleFunc("/stop", post(func(string) error { a.halt(); return nil }))
+	mux.HandleFunc("/new", post(func(string) error { return a.reset() }))
+	mux.HandleFunc("/set", post(func(s string) error {
+		var v struct {
+			Dir  string
+			Rule string
+		}
+		if err := json.Unmarshal([]byte(s), &v); err != nil {
+			return err
+		}
+		v.Dir = strings.Trim(strings.TrimSpace(v.Dir), `"`)
+		if fi, err := os.Stat(v.Dir); err != nil || !fi.IsDir() || !filepath.IsAbs(v.Dir) {
+			return fmt.Errorf("找不到这个文件夹：%s", v.Dir)
+		}
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if a.running() {
+			return fmt.Errorf("请先点停止")
+		}
+		if v.Dir != a.st.Dir { // 会话跟着文件夹走，换了就重新开始会话，聊天记录会重新发给它们
+			a.st.Sessions, a.st.Seen = map[string]string{}, map[string]int{}
+			a.st.Told, a.st.Info = map[string]bool{}, map[string]string{}
+		}
+		if v.Rule = strings.TrimSpace(v.Rule); v.Rule == "" {
+			v.Rule = defaultRule
+		}
+		if v.Rule != a.st.Rule { // 规则改了，下次重新告诉它们
+			a.st.Told, a.st.Info = map[string]bool{}, map[string]string{}
+		}
+		a.st.Dir, a.st.Rule = v.Dir, v.Rule
+		a.save()
+		return nil
+	}))
+	mux.HandleFunc("/events", guard(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		a.mu.Lock()
+		a.clients++
+		a.mu.Unlock()
+		defer func() { a.mu.Lock(); a.clients--; a.idle = time.Now(); a.mu.Unlock() }()
+		last, sent, beat := -1, 0, 0
+		for r.Context().Err() == nil {
+			a.mu.Lock()
+			var b []byte
+			if a.ver != last {
+				if sent > len(a.st.Msgs) || last < 0 {
+					sent = 0
+				}
+				b, _ = json.Marshal(map[string]any{"start": sent, "msgs": a.st.Msgs[sent:], "running": a.running(), "agents": map[string]any{
+					"claude": map[string]any{"busy": a.ag["claude"].busy, "doing": a.ag["claude"].doing, "model": a.st.Model["claude"]},
+					"gemini": map[string]any{"busy": a.ag["gemini"].busy, "doing": a.ag["gemini"].doing, "model": a.st.Model["gemini"]}},
+					"dir": a.st.Dir, "rule": a.st.Rule, "claude": find("claude") != "", "gemini": find("gemini") != ""})
+				last, sent = a.ver, len(a.st.Msgs)
+			}
+			a.mu.Unlock()
+			if beat++; b != nil {
+				fmt.Fprintf(w, "data: %s\n\n", b)
+			} else if beat%50 == 0 {
+				io.WriteString(w, ": .\n\n")
+			}
+			w.(http.Flusher).Flush()
+			time.Sleep(200 * time.Millisecond)
+		}
+	}))
+	go http.Serve(ln, mux)
+	open("http://" + host + "/?k=" + key)
+
+	for { // 窗口关掉约 10 秒后，停下 AI 并退出
+		time.Sleep(time.Second)
+		a.mu.Lock()
+		gone := a.clients == 0 && time.Since(a.idle) > 10*time.Second && (a.ver > 0 || time.Since(a.idle) > 60*time.Second)
+		if a.clients > 0 && a.ver == 0 {
+			a.ver = 1
+		}
+		a.mu.Unlock()
+		if gone {
+			a.halt()
+			time.Sleep(time.Second)
+			return
+		}
+	}
+}
