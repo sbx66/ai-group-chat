@@ -14,7 +14,7 @@
 
 **把 Claude Code 和 Antigravity（反重力）拉进同一个群。<br>你发指令，它们自己商量、分工、动手、互相检查。**
 
-### [⬇ 下载 Windows 版](download/AI-Group-Chat-Windows.zip)
+### [⬇ 下载 Windows 版](https://github.com/sbx66/ai-group-chat/raw/main/download/AI-Group-Chat-Windows.zip)
 
 [怎么用](#怎么用) · [使用前必读](#使用前必读) · [目前的状态](#目前的状态) · [许可证](#许可证)
 
@@ -52,7 +52,7 @@ flowchart LR
 
 ## 怎么用
 
-1. [下载压缩包](download/AI-Group-Chat-Windows.zip)，**全部解压**
+1. [下载压缩包](https://github.com/sbx66/ai-group-chat/raw/main/download/AI-Group-Chat-Windows.zip)，**全部解压**
 2. 双击 `1_安装两个AI.bat`，按提示安装并登录 Claude 和 Google
 3. 双击 `2_AI群聊.exe`
 4. 点右上角「设置」，填项目文件夹，保存
