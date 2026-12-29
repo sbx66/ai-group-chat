@@ -48,3 +48,14 @@ func TestIsDesktop(t *testing.T) {
 		}
 	}
 }
+
+func TestIsMark(t *testing.T) {
+	for s, want := range map[string]bool{
+		"【完成】做了什么": true, "**【完成】**\n- 好了": true, "没问题。【完成】做了": true, "好\n\n【完成】": true, "你可以发【完成】了。\n【完成】好": true,
+		"没问题，@Claude 可以发【完成】。": false, "【完成】的话由 Claude 发": false, "你直接发 【完成】 吧": false, "还没好": false,
+	} {
+		if isMark(s, "完成") != want {
+			t.Error(s)
+		}
+	}
+}

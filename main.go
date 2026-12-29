@@ -41,6 +41,7 @@ type State struct {
 	Ver      int               `json:"ver"`
 	Model    map[string]string `json:"model"` // 各自实际在用的模型
 	Info     map[string]string `json:"info"`  // 上次告诉它的成员信息
+	Via      map[string]string `json:"via"`   // desktop 表示用桌面版，空的表示用后台命令行版
 }
 
 type Agent struct {
@@ -49,6 +50,14 @@ type Agent struct {
 	draft      string // 写好了但对方先发了，先扣下的那条
 	doing      string
 	cmd        *exec.Cmd
+
+	// 下面是桌面版用的
+	box     *box
+	note    string // 下次来的时候要告诉它的话
+	gen     int    // 第几次来，新来的顶替旧的
+	waiting int
+	empty   int
+	last    time.Time
 }
 
 type App struct {
@@ -169,9 +178,15 @@ func str(m map[string]any, keys ...string) string {
 
 // 让一个 AI 说一次话。返回：回复、会话编号、错误
 func (a *App) ask(who, prompt, sid, dir string) (string, string, error) {
+	a.mu.Lock()
+	desk := a.st.Via[who] == desktop
+	a.mu.Unlock()
+	if desk {
+		return a.askDesk(who, prompt, sid, dir)
+	}
 	bin := find(who)
 	if bin == "" {
-		return "", sid, fmt.Errorf("没有找到 %s 的命令行版。请先双击「1_安装两个AI.bat」", names[who])
+		return "", sid, fmt.Errorf("没有找到 %s 的命令行版。可以在「设置」里改用桌面版，或者双击「1_安装两个AI.bat」", names[who])
 	}
 	var args []string
 	stdin := ""
@@ -442,8 +457,25 @@ func (a *App) digest(who string, from, upto int) (string, int) { // 需持有锁
 }
 
 // 是不是【定稿】【完成】这种开头的消息
+// 只认在开头、行首或一句话说完之后的；“你可以发【完成】了”只是提到，不算
 func isMark(text, mark string) bool {
-	return strings.Contains(text, "【"+mark+"】")
+	mark = "【" + mark + "】"
+	for i := strings.Index(text, mark); i >= 0; {
+		before, after := strings.TrimRight(text[:i], " *#\t"), text[i+len(mark):]
+		ok := before == ""
+		for _, e := range []string{"\n", "。", "！", "？", "!", "?", ".", "：", ":", "；", "~", "～", "）", ")"} {
+			ok = ok || strings.HasSuffix(before, e)
+		}
+		if ok && !strings.HasPrefix(after, "的话") {
+			return true
+		}
+		n := strings.Index(after, mark)
+		if n < 0 {
+			break
+		}
+		i += len(mark) + n
+	}
+	return false
 }
 
 // 各自是什么模型
@@ -513,6 +545,7 @@ func (a *App) serve(who string) {
 		if re == 0 && g.begin == "" {
 			continue
 		}
+		begin := g.begin
 		if g.begin != "" {
 			prompt = strings.TrimSpace(prompt + "\n\n（软件提示：" + g.begin + "）")
 			g.begin = ""
@@ -542,6 +575,11 @@ func (a *App) serve(who string) {
 		a.mu.Unlock()
 		text, nsid, err := a.ask(who, prompt, sid, dir)
 		a.mu.Lock()
+		if err == errRejoin { // 桌面版换了新对话：重新整理一份给它
+			g.begin, g.want = begin, true
+			a.forget(who)
+			continue
+		}
 		if err != nil {
 			if !a.stop {
 				if low := strings.ToLower(err.Error()); sid != "" && (strings.Contains(low, "not found") || strings.Contains(low, "no conversation found")) {
@@ -668,6 +706,10 @@ func (a *App) reset() error {
 // ---------- 窗口 ----------
 
 func main() {
+	if len(os.Args) > 3 && os.Args[1] == "--mcp" {
+		mcp(os.Args[2], os.Args[3], os.Stdin, os.Stdout)
+		return
+	}
 	home, _ := os.UserHomeDir()
 	base, err := os.UserConfigDir()
 	if err != nil {
@@ -699,6 +741,9 @@ func main() {
 	}
 	if a.st.Info == nil {
 		a.st.Info = map[string]string{}
+	}
+	if a.st.Via == nil {
+		a.st.Via = map[string]string{}
 	}
 	if a.st.Ver < 7 { // 升级后，把新的群聊规则重新告诉它们
 		a.st.Ver, a.st.Told = 7, map[string]bool{}
@@ -759,10 +804,19 @@ func main() {
 	mux.HandleFunc("/send", post(a.send))
 	mux.HandleFunc("/stop", post(func(string) error { a.halt(); return nil }))
 	mux.HandleFunc("/new", post(func(string) error { return a.reset() }))
+	mux.HandleFunc("/link", guard(func(w http.ResponseWriter, r *http.Request) {
+		var in linkReq
+		if r.Method != "POST" || json.NewDecoder(io.LimitReader(r.Body, 8<<20)).Decode(&in) != nil {
+			http.Error(w, "no", 400)
+			return
+		}
+		io.WriteString(w, a.link(r.Context(), in))
+	}))
 	mux.HandleFunc("/set", post(func(s string) error {
 		var v struct {
 			Dir  string
 			Rule string
+			Via  map[string]string
 		}
 		if err := json.Unmarshal([]byte(s), &v); err != nil {
 			return err
@@ -775,6 +829,21 @@ func main() {
 		defer a.mu.Unlock()
 		if a.running() {
 			return fmt.Errorf("请先点停止")
+		}
+		for _, w := range []string{"claude", "gemini"} {
+			if v.Via == nil {
+				break
+			}
+			if v.Via[w] == desktop {
+				if err := connect(w, v.Dir, data); err != nil {
+					return err
+				}
+			}
+			if v.Via[w] != a.st.Via[w] {
+				a.st.Via[w] = v.Via[w]
+				delete(a.st.Model, w)
+				a.forget(w)
+			}
 		}
 		if v.Dir != a.st.Dir { // 会话跟着文件夹走，换了就重新开始会话，聊天记录会重新发给它们
 			a.st.Sessions, a.st.Seen = map[string]string{}, map[string]int{}
@@ -796,18 +865,20 @@ func main() {
 		a.clients++
 		a.mu.Unlock()
 		defer func() { a.mu.Lock(); a.clients--; a.idle = time.Now(); a.mu.Unlock() }()
-		last, sent, beat := -1, 0, 0
+		last, sent, beat, desk := -1, 0, 0, ""
 		for r.Context().Err() == nil {
 			a.mu.Lock()
 			var b []byte
-			if a.ver != last {
+			dc, dg := a.deskState("claude"), a.deskState("gemini")
+			if a.ver != last || desk != dc+"|"+dg {
+				desk = dc + "|" + dg
 				if sent > len(a.st.Msgs) || last < 0 {
 					sent = 0
 				}
 				b, _ = json.Marshal(map[string]any{"start": sent, "msgs": a.st.Msgs[sent:], "running": a.running(), "agents": map[string]any{
-					"claude": map[string]any{"busy": a.ag["claude"].busy, "doing": a.ag["claude"].doing, "model": a.st.Model["claude"]},
-					"gemini": map[string]any{"busy": a.ag["gemini"].busy, "doing": a.ag["gemini"].doing, "model": a.st.Model["gemini"]}},
-					"dir": a.st.Dir, "rule": a.st.Rule, "claude": find("claude") != "", "gemini": find("gemini") != ""})
+					"claude": map[string]any{"busy": a.ag["claude"].busy, "doing": a.ag["claude"].doing, "model": a.st.Model["claude"], "via": a.st.Via["claude"], "desk": dc},
+					"gemini": map[string]any{"busy": a.ag["gemini"].busy, "doing": a.ag["gemini"].doing, "model": a.st.Model["gemini"], "via": a.st.Via["gemini"], "desk": dg}},
+					"dir": a.st.Dir, "rule": a.st.Rule, "claude": dc != "" || find("claude") != "", "gemini": dg != "" || find("gemini") != ""})
 				last, sent = a.ver, len(a.st.Msgs)
 			}
 			a.mu.Unlock()
@@ -821,6 +892,13 @@ func main() {
 		}
 	}))
 	go http.Serve(ln, mux)
+	me := "http://" + host + "/link?k=" + key
+	os.WriteFile(linkFile(data), []byte(me), 0600) // 连接器靠它找到这个窗口
+	defer func() {
+		if b, _ := os.ReadFile(linkFile(data)); string(b) == me {
+			os.Remove(linkFile(data))
+		}
+	}()
 	open("http://" + host + "/?k=" + key)
 
 	for { // 窗口关掉约 10 秒后，停下 AI 并退出
