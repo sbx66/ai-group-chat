@@ -29,6 +29,7 @@ var (
 )
 
 type box struct {
+	id     string // 这条消息的编号，回复时带回来，免得答错题
 	prompt string
 	done   chan string
 	given  time.Time // 什么时候被桌面版取走的，零值表示还没取
@@ -36,13 +37,17 @@ type box struct {
 	again  bool      // 桌面版换了新对话，要把聊天记录重新整理给它
 }
 
-// 太长会被桌面版截断，所以留开头（规则）和结尾（最新消息）
-func clip(s string) string {
+// 太长会被桌面版截断，所以留开头（规则）和结尾（最新消息），全文另存成文件
+func (a *App) clip(who, s string) string {
 	r := []rune(s)
 	if len(r) <= 14000 {
 		return s
 	}
-	return string(r[:5000]) + "\n\n……（中间太长，省略了）……\n\n" + string(r[len(r)-9000:])
+	mid := "中间太长，省略了"
+	if f := filepath.Join(filepath.Dir(a.file), "长消息_"+who+".txt"); os.WriteFile(f, []byte(s), 0600) == nil {
+		mid += "。先完整读取这个文件，再回复：" + f
+	}
+	return string(r[:5000]) + "\n\n……（" + mid + "）……\n\n" + string(r[len(r)-9000:])
 }
 
 // 把消息放进信箱，等桌面版来取、再等它回复
@@ -50,8 +55,9 @@ func (a *App) askDesk(who, prompt, sid, dir string) (string, string, error) {
 	if sid == "" {
 		prompt = "（项目文件夹：" + dir + "。所有文件都放在这里面。）\n\n" + prompt
 	}
-	b := &box{prompt: clip(prompt), done: make(chan string, 1)}
+	b := &box{prompt: a.clip(who, prompt), done: make(chan string, 1)}
 	a.mu.Lock()
+	b.id = a.st.Chat + "-" + randID(3)
 	a.ag[who].box = b
 	a.ver++
 	a.mu.Unlock()
@@ -81,6 +87,8 @@ func (a *App) askDesk(who, prompt, sid, dir string) (string, string, error) {
 
 type linkReq struct {
 	Who, Reply, Model string
+	ID                string // 在回复哪一条
+	Conn              string // 哪个连接器进程，用来分辨新旧对话
 	Join              bool
 }
 
@@ -105,6 +113,15 @@ func (a *App) link(ctx context.Context, in linkReq) string {
 		delete(a.st.Model, in.Who)
 		a.forget(in.Who)
 	}
+	if in.Join || g.conn == "" {
+		g.conn = in.Conn
+	} else if g.conn != in.Conn {
+		a.mu.Unlock()
+		return "另一个对话已经接替你进群了，你刚才的话没有发出去。结束这次回复，不要再调用 chat，除非用户叫你重新进群（join 填 true）。"
+	}
+	if in.ID != "" && !strings.HasPrefix(in.ID, a.st.Chat+"-") { // 上一个群聊的回复，不能混进来
+		in.Reply = ""
+	}
 	g.gen++
 	my := g.gen
 	g.waiting++
@@ -126,17 +143,24 @@ func (a *App) link(ctx context.Context, in linkReq) string {
 		a.mu.Unlock()
 		return s
 	}
-	if b := g.box; b != nil && !b.given.IsZero() && !b.again && !in.Join && strings.TrimSpace(in.Reply) == "" {
-		if b.blank++; b.blank > 1 { // 第一次可能是没收到，重发；第二次就当它没话说，免得一直绕圈
-			in.Reply = silent
-		}
-	}
-	if r := strings.TrimSpace(in.Reply); r != "" && !in.Join {
-		if g.box != nil && !g.box.given.IsZero() && !g.box.again {
-			g.box.done <- r
-			g.box = nil
-		} else if t := content(r); t != "" && t != a.lastOf(in.Who) { // 没人问它也说了话：照样发出来，不丢内容
-			a.add(in.Who, t)
+	if !in.Join {
+		b, r := g.box, strings.TrimSpace(in.Reply)
+		held := b != nil && !b.given.IsZero() && !b.again
+		if r != "" && in.ID != "" && (!held || in.ID != b.id) || !held && r != "" || held && in.ID == "" && r == a.lastOf(in.Who) {
+			// 不是在回答手上这一条：断线重发的就忽略，别的照样发到群里，不丢内容
+			if t := content(r); t != "" && t != a.lastOf(in.Who) {
+				a.publish(in.Who, t, len(a.st.Msgs), 0)
+			}
+		} else if held {
+			if r == "" {
+				if b.blank++; b.blank > 1 { // 第一次可能是没收到，重发；第二次就当它没话说，免得一直绕圈
+					r = silent
+				}
+			}
+			if r != "" {
+				b.done <- r
+				g.box = nil
+			}
 		}
 	}
 	a.mu.Unlock()
@@ -153,12 +177,12 @@ func (a *App) link(ctx context.Context, in linkReq) string {
 			}
 			g.empty = 0
 			a.ver++
-			a.mu.Unlock()
 			head := ""
 			if b.blank > 0 {
 				head = "（连接器提示：下面这条给过你，但还没收到你的回复。没做完就接着做；已经处理过、没有要说的，reply 填 " + silent + "。）\n\n"
 			}
-			return head + b.prompt + "\n\n（连接器提示：先按上面的消息把该做的做完，再调用 chat，把要发到群里的话填进 reply。没有要说的就填 " + silent + "。写在这里的普通回复，群里看不到。）"
+			a.mu.Unlock()
+			return head + b.prompt + "\n\n（连接器提示：先按上面的消息把该做的做完，再调用 chat，把要发到群里的话填进 reply，id 填 " + b.id + "。没有要说的就填 " + silent + "。写在这里的普通回复，群里看不到。）"
 		}
 		a.mu.Unlock()
 	}
@@ -223,7 +247,9 @@ func loadJSON(f string) (map[string]any, error) {
 	if len(b) == 0 {
 		return m, nil
 	}
-	if err := json.Unmarshal(b, &m); err != nil || m == nil {
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.UseNumber() // 别人的数字原样保留
+	if err := d.Decode(&m); err != nil || m == nil || d.More() {
 		return nil, fmt.Errorf("这个文件已经存在，但内容不是标准格式，我没有动它：%s", f)
 	}
 	return m, nil
@@ -320,6 +346,15 @@ func connect(who, dir, data string) error {
 		if err = addTo(c, "enabledMcpjsonServers", connName); err != nil {
 			return err
 		}
+		if l, ok := c["disabledMcpjsonServers"].([]any); ok { // 以前关过的话，重新打开
+			keep := []any{}
+			for _, x := range l {
+				if x != connName {
+					keep = append(keep, x)
+				}
+			}
+			c["disabledMcpjsonServers"] = keep
+		}
 		if err = saveJSON(sf, c); err != nil {
 			return err
 		}
@@ -341,6 +376,7 @@ func mcp(who, data string, in io.Reader, out io.Writer) {
 		out.Write(append(b, '\n'))
 		mu.Unlock()
 	}
+	me := randID(6)
 	running := map[string]context.CancelFunc{}
 	ctx, quit := context.WithCancel(context.Background())
 	defer quit()
@@ -355,8 +391,8 @@ func mcp(who, data string, in io.Reader, out io.Writer) {
 				Name            string
 				RequestID       json.RawMessage `json:"requestId"`
 				Arguments       struct {
-					Reply, Model string
-					Join         bool
+					Reply, Model, ID string
+					Join             bool
 				}
 			}
 		}
@@ -369,18 +405,19 @@ func mcp(who, data string, in io.Reader, out io.Writer) {
 			case bad != nil:
 			case q.Method == "initialize":
 				v := q.Params.ProtocolVersion
-				if v == "" {
+				if v != "2024-11-05" && v != "2025-03-26" {
 					v = "2025-06-18"
 				}
 				put(q.ID, "result", map[string]any{"protocolVersion": v, "capabilities": map[string]any{"tools": map[string]any{}},
 					"serverInfo": map[string]any{"name": connName, "version": "8"}, "instructions": howto})
-			case q.Method == "ping":
+			case q.Method == "ping" && len(q.ID) > 0:
 				put(q.ID, "result", map[string]any{})
 			case q.Method == "tools/list":
 				s := func(t, d string) map[string]any { return map[string]any{"type": t, "description": d} }
 				put(q.ID, "result", map[string]any{"tools": []any{map[string]any{"name": "chat", "description": howto,
 					"inputSchema": map[string]any{"type": "object", "properties": map[string]any{
 						"reply": s("string", "要发到群里的话。只是等消息就留空"),
+						"id":    s("string", "回复哪一条：填那条消息末尾给的编号"),
 						"join":  s("boolean", "只在这个对话第一次进群时填 true"),
 						"model": s("string", "进群时填：你自己的模型名，不确定就不填")}}}}})
 			case q.Method == "tools/call" && q.Params.Name == "chat":
@@ -391,7 +428,7 @@ func mcp(who, data string, in io.Reader, out io.Writer) {
 				mu.Unlock()
 				go func() {
 					ar := q.Params.Arguments
-					t, e := call(c, data, linkReq{Who: who, Reply: ar.Reply, Model: ar.Model, Join: ar.Join})
+					t, e := call(c, data, linkReq{Who: who, Reply: ar.Reply, Model: ar.Model, ID: ar.ID, Join: ar.Join, Conn: me})
 					if c.Err() == nil {
 						put(q.ID, "result", map[string]any{"content": []any{map[string]any{"type": "text", "text": t}}, "isError": e})
 					}
@@ -429,7 +466,7 @@ func call(ctx context.Context, data string, in linkReq) (string, bool) {
 	if err != nil {
 		return off, true
 	}
-	res, err := (&http.Client{Transport: &http.Transport{}}).Do(q) // 不走系统代理
+	res, err := (&http.Client{Transport: &http.Transport{DisableKeepAlives: true}}).Do(q) // 不走系统代理
 	if err != nil {
 		return off, true
 	}

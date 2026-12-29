@@ -30,7 +30,7 @@
 
 - **像微信群一样派任务**：直接发消息，两个 AI 都会响应；也可以 `@Claude`、`@反重力`、`@所有人`
 - **先商量，再动手**：谈妥分工、发出【定稿】后才开始改文件，减少互相覆盖
-- **一来一回**：每条消息都标明在回复谁，不会各说各话
+- **一来一回**：不是紧接着回复时，会标明在回复谁，不会各说各话
 - **你的指令优先**：它们只能商量怎么做到，不能自己改要求、加内容
 - **互相检查**：一个做，另一个打开成品验收，最后用【完成】汇报结果和没做到的地方
 - **随时插话、随时停**：「停止」会同时打断两个 AI
@@ -130,6 +130,12 @@ flowchart LR
 ```bash
 go test ./...
 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H windowsgui" -o AI群聊.exe .
+```
+
+上面是 macOS / Linux 的写法。在 Windows 的 PowerShell 里：
+
+```powershell
+go build -trimpath -ldflags "-s -w -H windowsgui" -o AI群聊.exe .
 ```
 
 ## 许可证

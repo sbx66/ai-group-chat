@@ -33,3 +33,13 @@ func open(url string) {
 	}
 	exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
 }
+
+// 占住一个文件，程序退出时系统会自动放开
+func lock(f string) bool {
+	p, err := syscall.UTF16PtrFromString(f)
+	if err != nil {
+		return false
+	}
+	_, err = syscall.CreateFile(p, syscall.GENERIC_WRITE, 0, nil, syscall.OPEN_ALWAYS, syscall.FILE_ATTRIBUTE_NORMAL, 0)
+	return err == nil
+}

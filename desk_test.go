@@ -13,9 +13,23 @@ import (
 func newApp(t *testing.T) *App {
 	holdFor = 300 * time.Millisecond
 	d := t.TempDir()
-	return &App{file: filepath.Join(d, "a.json"), ag: map[string]*Agent{"claude": {}, "gemini": {}},
+	a := &App{file: filepath.Join(d, "a.json"), ag: map[string]*Agent{"claude": {}, "gemini": {}},
 		st: State{Dir: d, Rule: "规则", Via: map[string]string{"claude": desktop, "gemini": desktop}, Sessions: map[string]string{}, Seen: map[string]int{},
 			Told: map[string]bool{}, Info: map[string]string{}, Model: map[string]string{}}}
+	t.Cleanup(func() { // 等它真的停下，再清理文件夹
+		a.halt()
+		for i := 0; i < 100; i++ {
+			a.mu.Lock()
+			r := a.running()
+			a.mu.Unlock()
+			if !r {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Error("停不下来")
+	})
+	return a
 }
 
 func has(t *testing.T, s, want string) {

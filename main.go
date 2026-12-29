@@ -8,6 +8,7 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -15,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -39,6 +41,7 @@ type State struct {
 	Dir      string            `json:"dir"`
 	Rule     string            `json:"rule"` // 系统提示词，可在设置里改
 	Ver      int               `json:"ver"`
+	Chat     string            `json:"chat"`  // 这个群聊的编号，新群聊会换
 	Model    map[string]string `json:"model"` // 各自实际在用的模型
 	Info     map[string]string `json:"info"`  // 上次告诉它的成员信息
 	Via      map[string]string `json:"via"`   // desktop 表示用桌面版，空的表示用后台命令行版
@@ -50,11 +53,13 @@ type Agent struct {
 	draft      string // 写好了但对方先发了，先扣下的那条
 	doing      string
 	cmd        *exec.Cmd
+	out        io.Closer // 它的输出，停止时要一起关
 
 	// 下面是桌面版用的
 	box     *box
 	note    string // 下次来的时候要告诉它的话
 	gen     int    // 第几次来，新来的顶替旧的
+	conn    string // 现在进群的是哪个对话
 	waiting int
 	empty   int
 	last    time.Time
@@ -71,6 +76,8 @@ type App struct {
 	stop    bool
 	ver     int
 	clients int
+	opened  bool // 有窗口连上来过
+	closing bool // 正在退出，不再接新窗口
 	idle    time.Time
 }
 
@@ -135,7 +142,7 @@ func (a *App) save() { // 需持有锁
 }
 
 func (a *App) add(from, text string) { // 需持有锁
-	a.st.Msgs = append(a.st.Msgs, Msg{From: from, Text: text, Time: time.Now().Format("15:04")})
+	a.st.Msgs = append(a.st.Msgs, Msg{From: from, Text: strings.ReplaceAll(text, "\x00", ""), Time: time.Now().Format("15:04")})
 	a.save()
 }
 
@@ -155,8 +162,13 @@ func find(who string) string {
 			return p
 		}
 	}
-	if p, err := exec.LookPath(exe); err == nil && !isDesktop(p) {
-		return p
+	for _, d := range filepath.SplitList(os.Getenv("PATH")) {
+		if d == "" {
+			continue
+		}
+		if p, err := exec.LookPath(filepath.Join(d, exe)); err == nil && !isDesktop(p) {
+			return p
+		}
 	}
 	return ""
 }
@@ -230,14 +242,19 @@ func (a *App) ask(who, prompt, sid, dir string) (string, string, error) {
 		a.mu.Unlock()
 		return "", sid, err
 	}
-	a.ag[who].cmd = cmd
+	a.ag[who].cmd, a.ag[who].out = cmd, out
 	a.mu.Unlock()
+	cmd.WaitDelay = 2 * time.Second // 它留下的后台程序不能拖住我们
+	var quiet *time.Timer           // 已经给了结果，但输出一直不关：等几秒就不等了
 
 	var final, raw, delta, fail string
 	got := false
 	r := bufio.NewReaderSize(out, 1<<16)
 	for {
 		line, e := r.ReadBytes('\n')
+		if quiet != nil {
+			quiet.Reset(4 * time.Second)
+		}
 		var m map[string]any
 		if json.Unmarshal(bytes.TrimSpace(line), &m) == nil && m != nil {
 			res, _ := m["result"].(map[string]any)
@@ -248,12 +265,17 @@ func (a *App) ask(who, prompt, sid, dir string) (string, string, error) {
 			}
 			typ := str(m, "type", "event")
 			if typ == "result" || str(m, "response") != "" {
-				got = true
+				if got = true; quiet == nil {
+					quiet = time.AfterFunc(4*time.Second, func() { out.Close() })
+				}
 				final = str(m, "result", "response")
 				if final == "" {
 					final = str(res, "response", "result")
 				}
-				st := strings.ToUpper(str(m, "status") + str(res, "status"))
+				st := strings.ToUpper(str(m, "status"))
+				if st == "" {
+					st = strings.ToUpper(str(res, "status"))
+				}
 				if b, _ := m["is_error"].(bool); b || (st != "" && st != "SUCCESS") {
 					fail = str(m, "error", "result", "status")
 					if fail == "" {
@@ -274,9 +296,19 @@ func (a *App) ask(who, prompt, sid, dir string) (string, string, error) {
 			break
 		}
 	}
+	if quiet != nil {
+		quiet.Stop()
+		quiet = time.AfterFunc(10*time.Second, func() { cmd.Process.Kill() })
+	}
 	werr := cmd.Wait()
+	if quiet != nil {
+		quiet.Stop()
+	}
+	if errors.Is(werr, exec.ErrWaitDelay) || got && fail == "" && final != "" {
+		werr = nil // 结果已经拿到了
+	}
 	a.mu.Lock()
-	a.ag[who].cmd = nil
+	a.ag[who].cmd, a.ag[who].out = nil, nil
 	stopped := a.stop
 	a.mu.Unlock()
 	if stopped {
@@ -400,16 +432,27 @@ func (a *App) wake(who string) { // 需持有锁
 	}
 }
 
+var (
+	skipRE = regexp.MustCompile("[*`]*[\\[【［] *略 *[\\]】］][*`]*")
+	noteRE = regexp.MustCompile("^[（(][^（）()]*[）)]$")
+)
+
 // 去掉“没什么要说”的标记，返回真正要发的内容
 func content(text string) string {
 	t := strings.TrimSpace(text)
-	for _, m := range []string{silent, "【略】", "［略］"} {
-		t = strings.TrimSpace(strings.TrimSuffix(strings.TrimRight(t, "。. \n"), m))
+	if l := skipRE.FindStringIndex(t); l != nil && l[0] == 0 { // [略]（没有要补充的）
+		if rest := strings.Trim(t[l[1]:], "。. \n"); rest == "" || noteRE.MatchString(rest) {
+			return ""
+		}
 	}
-	if t == "" || t == "略" {
+	end := strings.TrimRight(t, "。. \n")
+	if l := skipRE.FindAllStringIndex(end, -1); l != nil && l[len(l)-1][1] == len(end) { // 说完话，末尾多带了一个
+		return strings.TrimSpace(end[:l[len(l)-1][0]])
+	}
+	if end == "略" {
 		return ""
 	}
-	return strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(text), silent))
+	return t
 }
 
 // 用户最近一次说的话，太长只取开头
@@ -456,14 +499,17 @@ func (a *App) digest(who string, from, upto int) (string, int) { // 需持有锁
 	return strings.TrimSpace(b.String()), re
 }
 
+// 标记前面的 @某人、列表符号、引用符号都不算
+var leadRE = regexp.MustCompile("(?i)([@＠] ?(claude|克劳德|gemini|antigravity|反重力|所有人|全体|all|用户)|[ *#\t>`+-]|\\d+[.、])+$")
+
 // 是不是【定稿】【完成】这种开头的消息
 // 只认在开头、行首或一句话说完之后的；“你可以发【完成】了”只是提到，不算
 func isMark(text, mark string) bool {
 	mark = "【" + mark + "】"
 	for i := strings.Index(text, mark); i >= 0; {
-		before, after := strings.TrimRight(text[:i], " *#\t"), text[i+len(mark):]
+		before, after := leadRE.ReplaceAllString(text[:i], ""), text[i+len(mark):]
 		ok := before == ""
-		for _, e := range []string{"\n", "。", "！", "？", "!", "?", ".", "：", ":", "；", "~", "～", "）", ")"} {
+		for _, e := range []string{"\n", "。", "！", "？", "!", "?", ".", "：", ":", "；", "~", "～", "）", ")", "，", ","} {
 			ok = ok || strings.HasSuffix(before, e)
 		}
 		if ok && !strings.HasPrefix(after, "的话") {
@@ -512,22 +558,86 @@ func (a *App) stage(who string, upto int) string { // 需持有锁
 
 // 两个都停下了，但活还没做完：催一次，免得半路停住
 func (a *App) nudge(who string) { // 需持有锁
-	if a.stop || a.running() || a.work == 0 || a.nudged >= 5 || a.work > len(a.st.Msgs) {
+	if a.stop || a.running() || a.nudged >= 5 || a.work > len(a.st.Msgs) {
 		return
 	}
-	talked := false
+	if a.work == 0 { // 没发【定稿】就都停了：只问一次，免得半路没人管
+		if !a.open || a.nudged > 0 || waitRE.MatchString(a.lastUser(len(a.st.Msgs))) {
+			return
+		}
+		said := map[string]bool{}
+		for i := len(a.st.Msgs) - 1; i >= 0 && a.st.Msgs[i].From != "user"; i-- {
+			m := a.st.Msgs[i]
+			if m.From == "system" || isMark(m.Text, "完成") || isMark(m.Text, "定稿") || strings.Contains(m.Text, "@用户") {
+				return
+			}
+			if len(said) == 0 {
+				who = m.From
+			}
+			said[m.From] = true
+		}
+		if len(said) < 2 {
+			return
+		}
+		a.nudged++
+		a.ag[who].begin = "你们都停下了。如果用户的指令要动手做东西：还没开始做，就发【定稿】；已经做了一部分，就接着做完；全都做完并检查过，就发【完成】。如果用户只是聊天、提问，已经回答完了，就只回复 " + silent
+		a.wake(who)
+		return
+	}
+	talked, to := false, who
 	for _, m := range a.st.Msgs[a.work:] {
 		if m.From == "system" || isMark(m.Text, "完成") || strings.Contains(m.Text, "@用户") {
 			return // 出错了、做完了，或者在等用户
 		}
-		talked = talked || m.From != "user"
+		if m.From != "user" {
+			talked, to = true, m.From
+		}
 	}
 	if !talked { // 定稿后谁都没动，说明用户只要讨论
 		return
 	}
-	a.nudged++
-	a.ag[who].begin = "你们都停下了，但还没有人发【完成】。对照用户的指令看还差什么，继续做；真的都做完并检查过，就发【完成】；只有用户能解决的，就 @用户"
-	a.wake(who)
+	if a.nudged++; a.nudged%2 == 0 { // 先催最后干活的那个，再催另一个
+		to = other(to)
+	}
+	a.ag[to].begin = "你们都停下了，但还没有人发【完成】。对照用户的指令看还差什么，继续做；真的都做完并检查过，就发【完成】；只有用户能解决的，就 @用户"
+	a.wake(to)
+}
+
+// 把一个 AI 的话发到群里，并叫该叫的人
+func (a *App) publish(who, text string, seen, re int) { // 需持有锁
+	a.add(who, text)
+	n := len(a.st.Msgs) - 1
+	a.st.Msgs[n].Seen, a.st.Msgs[n].Re = seen, re
+	a.save()
+	if a.stop {
+		return
+	}
+	called := a.open
+	for _, w := range mentions(text) {
+		called = called || w != who
+	}
+	if called {
+		a.wake(other(who))
+	}
+	if a.work == 0 && isMark(text, "定稿") && !waitRE.MatchString(a.lastUser(len(a.st.Msgs))) { // 定稿了，发的人自己也要开工
+		a.work = len(a.st.Msgs)
+		a.ag[who].begin = "已经定稿。现在直接动手做你负责的部分，真的把它做出来，做完汇报。如果用户只要讨论，或者没有你的部分，只回复 " + silent
+		a.wake(who)
+	}
+}
+
+// 重新打开软件后，接着上次的进度
+func (a *App) resume() {
+	for i := len(a.st.Msgs) - 1; i >= 0; i-- {
+		m := a.st.Msgs[i]
+		if m.From == "user" {
+			a.open = len(mentions(m.Text)) != 1
+			return
+		}
+		if m.From != "system" && isMark(m.Text, "定稿") {
+			a.work = i + 1
+		}
+	}
 }
 
 // 每个 AI 各自独立工作，互不等待
@@ -556,9 +666,9 @@ func (a *App) serve(who string) {
 				"最重要：用户的指令是硬性要求，必须照做。你们只能讨论“怎么做到”，不能讨论“要不要照做”，不能改掉、放宽，或者自己加剧情、加任务。觉得要求有问题，或者想到范围以外的点子，就 @用户 问一句，用户答应之前不算数。定稿前，逐条对照用户的要求检查一遍。\n"+
 				"如果读完新消息没有值得说的，只回复 %s，这条不会发出去，对话就自然结束。\n%s\n（系统提示结束）\n\n", names[who], names[other(who)], names[who], silent, a.st.Rule) + prompt
 		}
-		if info := a.members(); info != a.st.Info[who] {
+		info := a.members()
+		if info != a.st.Info[who] {
 			prompt += "\n\n（群成员：" + info + "）"
-			a.st.Info[who] = info
 		}
 		prompt += a.stage(who, upto)
 		if g.draft != "" {
@@ -583,7 +693,9 @@ func (a *App) serve(who string) {
 		if err != nil {
 			if !a.stop {
 				if low := strings.ToLower(err.Error()); sid != "" && (strings.Contains(low, "not found") || strings.Contains(low, "no conversation found")) {
-					delete(a.st.Sessions, who) // 旧会话丢了：下次重新开始，并把聊天记录重新发给它
+					a.forget(who) // 旧会话丢了：马上重新开始，并把聊天记录重新发给它
+					g.begin, g.want = begin, true
+					continue
 				}
 				a.add("system", names[who]+" 出错了："+err.Error())
 			}
@@ -593,7 +705,7 @@ func (a *App) serve(who string) {
 			}
 			continue
 		}
-		a.st.Sessions[who], a.st.Seen[who], a.st.Told[who] = nsid, upto, true
+		a.st.Sessions[who], a.st.Seen[who], a.st.Told[who], a.st.Info[who] = nsid, upto, true, info
 		text = content(text)
 		if g.draft != "" {
 			if text == "" {
@@ -615,21 +727,7 @@ func (a *App) serve(who string) {
 			a.save()
 			continue
 		}
-		a.add(who, text)
-		n := len(a.st.Msgs) - 1
-		a.st.Msgs[n].Seen, a.st.Msgs[n].Re = upto, re
-		a.save()
-		called := a.open
-		for _, w := range mentions(text) {
-			called = called || w != who
-		}
-		if called && !a.stop {
-			a.wake(other(who))
-		}
-		if a.work == 0 && isMark(text, "定稿") && !a.stop { // 定稿了，发的人自己也要开工
-			a.work = len(a.st.Msgs)
-			g.begin, g.want = "已经定稿。现在直接动手做你负责的部分，真的把它做出来，做完汇报。如果用户只要讨论，或者没有你的部分，只回复 "+silent, true
-		}
+		a.publish(who, text, upto, re)
 	}
 	if g.draft != "" { // 被停止了：把扣下的那条发出来，不丢内容
 		a.add(who, g.draft)
@@ -652,10 +750,17 @@ func (a *App) halt() {
 		for _, g := range a.ag {
 			if g.cmd != nil {
 				kill(g.cmd)
+				g.out.Close()
 			}
 		}
 	}
 }
+
+// 用户说了只讨论，或者要等他点头：定稿了也不动手
+var waitRE = regexp.MustCompile("只讨论|先讨论|等我|先不要|先别|不要动手|别动手|不要开始|别开始")
+
+// 整句话就是“开始”才算；“先不要开始”不算
+var goRE = regexp.MustCompile("(?i)^([@＠] ?(claude|克劳德|gemini|antigravity|反重力|所有人|全体|all)[ ，,]*)*(好的?|可以|行|那就|现在)?[ ，,]*开始(吧|做|做吧|干活|动手)?了?[ 。.！!~～]*$")
 
 func (a *App) send(text string) error {
 	text = strings.TrimSpace(text)
@@ -674,8 +779,11 @@ func (a *App) send(text string) error {
 	if len(to) == 0 { // 没有 @ 谁，就是对所有人说
 		to = []string{"claude", "gemini"}
 	}
-	a.open, a.work, a.nudged = len(to) == 2, 0, 0
-	if len([]rune(text)) < 16 && strings.Contains(text, "开始") { // “开始”：照定稿直接做
+	a.nudged = 0
+	if a.work == 0 || !a.running() { // 正在动手时插话，不打乱原来的分工
+		a.open, a.work = len(to) == 2, 0
+	}
+	if goRE.MatchString(text) { // “开始”：照定稿直接做
 		a.work = len(a.st.Msgs) + 1
 	}
 	a.add("user", text)
@@ -683,6 +791,12 @@ func (a *App) send(text string) error {
 		a.wake(w)
 	}
 	return nil
+}
+
+func randID(n int) string {
+	b := make([]byte, n)
+	rand.Read(b)
+	return hex.EncodeToString(b)
 }
 
 func (a *App) reset() error {
@@ -693,10 +807,11 @@ func (a *App) reset() error {
 	}
 	if len(a.st.Msgs) > 0 {
 		b, _ := json.MarshalIndent(a.st, "", " ")
-		if err := os.WriteFile(strings.TrimSuffix(a.file, ".json")+"_"+time.Now().Format("20060102_150405")+".json", b, 0600); err != nil {
+		if err := os.WriteFile(strings.TrimSuffix(a.file, ".json")+"_"+time.Now().Format("20060102_150405.000")+".json", b, 0600); err != nil {
 			return err
 		}
 	}
+	a.st.Chat, a.open, a.work = randID(4), false, 0
 	a.st.Msgs, a.st.Sessions, a.st.Seen = nil, map[string]string{}, map[string]int{}
 	a.st.Told, a.st.Info = map[string]bool{}, map[string]string{}
 	a.save()
@@ -704,6 +819,25 @@ func (a *App) reset() error {
 }
 
 // ---------- 窗口 ----------
+
+// 已经开着的那个的网址；没开或正在退出就返回空
+func alive(data string) string {
+	b, err := os.ReadFile(linkFile(data))
+	if err != nil {
+		return ""
+	}
+	u := strings.TrimSpace(string(b))
+	c := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: 2 * time.Second}
+	r, err := c.Get(strings.Replace(u, "/link?", "/alive?", 1))
+	if err != nil {
+		return ""
+	}
+	r.Body.Close()
+	if r.StatusCode != 200 {
+		return ""
+	}
+	return strings.Replace(u, "/link?", "/?", 1)
+}
 
 func main() {
 	if len(os.Args) > 3 && os.Args[1] == "--mcp" {
@@ -720,6 +854,17 @@ func main() {
 	}
 	data := filepath.Join(base, "AI群聊")
 	os.MkdirAll(data, 0700)
+	// 只允许开一个，否则两个会互相覆盖聊天记录。已经开着，就把那个窗口叫出来
+	for i := 0; !lock(filepath.Join(data, "正在运行.lock")); i++ {
+		if u := alive(data); u != "" {
+			open(u)
+			return
+		}
+		if i > 60 {
+			return
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
 	a := &App{ag: map[string]*Agent{"claude": {}, "gemini": {}}, file: filepath.Join(data, "聊天记录.json"), idle: time.Now()}
 	if b, err := os.ReadFile(a.file); err == nil {
 		if json.Unmarshal(b, &a.st) != nil { // 文件坏了就留一份，不覆盖
@@ -745,6 +890,15 @@ func main() {
 	if a.st.Via == nil {
 		a.st.Via = map[string]string{}
 	}
+	if a.st.Chat == "" {
+		a.st.Chat = randID(4)
+	}
+	for w, n := range a.st.Seen { // 文件被改坏了也不能崩
+		if n < 0 || n > len(a.st.Msgs) {
+			a.st.Seen[w] = 0
+		}
+	}
+	a.resume()
 	if a.st.Ver < 7 { // 升级后，把新的群聊规则重新告诉它们
 		a.st.Ver, a.st.Told = 7, map[string]bool{}
 		if a.st.Rule == oldRule || a.st.Rule == oldRule5 || a.st.Rule == oldRule6 { // 用户自己改过的不动
@@ -765,9 +919,7 @@ func main() {
 		return
 	}
 	host := ln.Addr().String()
-	k := make([]byte, 24)
-	rand.Read(k)
-	key := hex.EncodeToString(k)
+	key := randID(24)
 
 	mux := http.NewServeMux()
 	// 只接受本机、带钥匙的请求，防止别的网页偷偷发命令
@@ -788,7 +940,10 @@ func main() {
 				http.Error(w, "no", 405)
 				return
 			}
-			b, err := io.ReadAll(io.LimitReader(r.Body, 8<<20))
+			b, err := io.ReadAll(io.LimitReader(r.Body, 8<<20+1))
+			if err == nil && len(b) > 8<<20 {
+				err = fmt.Errorf("太长了，请存成文件，再告诉他们文件在哪里")
+			}
 			if err == nil {
 				err = f(string(b))
 			}
@@ -800,6 +955,16 @@ func main() {
 	mux.HandleFunc("/", guard(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		io.WriteString(w, page)
+	}))
+	mux.HandleFunc("/alive", guard(func(w http.ResponseWriter, r *http.Request) {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if a.closing {
+			http.Error(w, "closing", 503)
+			return
+		}
+		a.idle = time.Now() // 马上有新窗口要连上来，先别退出
+		io.WriteString(w, "ok")
 	}))
 	mux.HandleFunc("/send", post(a.send))
 	mux.HandleFunc("/stop", post(func(string) error { a.halt(); return nil }))
@@ -830,16 +995,15 @@ func main() {
 		if a.running() {
 			return fmt.Errorf("请先点停止")
 		}
-		for _, w := range []string{"claude", "gemini"} {
-			if v.Via == nil {
-				break
-			}
+		for _, w := range []string{"claude", "gemini"} { // 都写成功了，才真的改设置
 			if v.Via[w] == desktop {
 				if err := connect(w, v.Dir, data); err != nil {
 					return err
 				}
 			}
-			if v.Via[w] != a.st.Via[w] {
+		}
+		for _, w := range []string{"claude", "gemini"} {
+			if v.Via != nil && v.Via[w] != a.st.Via[w] {
 				a.st.Via[w] = v.Via[w]
 				delete(a.st.Model, w)
 				a.forget(w)
@@ -865,15 +1029,15 @@ func main() {
 		a.clients++
 		a.mu.Unlock()
 		defer func() { a.mu.Lock(); a.clients--; a.idle = time.Now(); a.mu.Unlock() }()
-		last, sent, beat, desk := -1, 0, 0, ""
+		last, sent, beat, desk, chat := -1, 0, 0, "", ""
 		for r.Context().Err() == nil {
 			a.mu.Lock()
 			var b []byte
 			dc, dg := a.deskState("claude"), a.deskState("gemini")
 			if a.ver != last || desk != dc+"|"+dg {
 				desk = dc + "|" + dg
-				if sent > len(a.st.Msgs) || last < 0 {
-					sent = 0
+				if chat != a.st.Chat || last < 0 {
+					sent, chat = 0, a.st.Chat
 				}
 				b, _ = json.Marshal(map[string]any{"start": sent, "msgs": a.st.Msgs[sent:], "running": a.running(), "agents": map[string]any{
 					"claude": map[string]any{"busy": a.ag["claude"].busy, "doing": a.ag["claude"].doing, "model": a.st.Model["claude"], "via": a.st.Via["claude"], "desk": dc},
@@ -904,10 +1068,9 @@ func main() {
 	for { // 窗口关掉约 10 秒后，停下 AI 并退出
 		time.Sleep(time.Second)
 		a.mu.Lock()
-		gone := a.clients == 0 && time.Since(a.idle) > 10*time.Second && (a.ver > 0 || time.Since(a.idle) > 60*time.Second)
-		if a.clients > 0 && a.ver == 0 {
-			a.ver = 1
-		}
+		a.opened = a.opened || a.clients > 0
+		gone := a.clients == 0 && time.Since(a.idle) > 10*time.Second && (a.opened || time.Since(a.idle) > 60*time.Second)
+		a.closing = gone
 		a.mu.Unlock()
 		if gone {
 			a.halt()
