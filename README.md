@@ -53,7 +53,7 @@ flowchart LR
 ## 怎么用
 
 1. [下载压缩包](https://github.com/sbx66/ai-group-chat/raw/main/download/AI-Group-Chat-Windows.zip)，**全部解压**
-2. 双击 `1_安装两个AI.bat`，按提示安装并登录 Claude 和 Google
+2. 双击 `1_安装两个AI.bat`，安装两个 AI 的**命令行版**并登录。已经装好、登录过的可以跳过这一步（只装了桌面版不算）
 3. 双击 `2_AI群聊.exe`
 4. 点右上角「设置」，填项目文件夹，保存
 5. 发第一句话试试：

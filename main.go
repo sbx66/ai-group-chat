@@ -141,15 +141,21 @@ func find(who string) string {
 	} else {
 		c = []string{filepath.Join(os.Getenv("LOCALAPPDATA"), "agy", "bin", "agy.exe")}
 	}
-	if p, err := exec.LookPath(exe); err == nil {
-		return p
-	}
-	for _, p := range c {
+	for _, p := range c { // 先找官方安装位置，再找 PATH
 		if _, err := os.Stat(p); err == nil && filepath.IsAbs(p) {
 			return p
 		}
 	}
+	if p, err := exec.LookPath(exe); err == nil && !isDesktop(p) {
+		return p
+	}
 	return ""
+}
+
+// 桌面版也叫 claude.exe，但不能在后台调用，别认错
+func isDesktop(p string) bool {
+	p = strings.ToLower(strings.ReplaceAll(p, "\\", "/"))
+	return strings.Contains(p, "/windowsapps/") || strings.Contains(p, "/anthropicclaude/")
 }
 
 func str(m map[string]any, keys ...string) string {

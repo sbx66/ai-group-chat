@@ -37,3 +37,14 @@ func TestDigest(t *testing.T) {
 		t.Error("只有自己的消息时不该再说话")
 	}
 }
+
+func TestIsDesktop(t *testing.T) {
+	for p, want := range map[string]bool{
+		`C:\Users\a\AppData\Local\Microsoft\WindowsApps\Claude.exe`: true, `C:\Users\a\AppData\Local\AnthropicClaude\claude.exe`: true,
+		`C:\Users\a\.local\bin\claude.exe`: false, `C:\Users\a\AppData\Roaming\npm\claude.cmd`: false,
+	} {
+		if isDesktop(p) != want {
+			t.Error(p)
+		}
+	}
+}
