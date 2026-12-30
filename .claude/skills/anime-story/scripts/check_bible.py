@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""检查作品文件夹里的硬伤：集数、角色、伏笔、能力。只用标准库。
+"""检查作品文件夹里的硬伤：集数、角色、伏笔、秘密、钩子、能力、歌曲、人物设定图。只用标准库。
 
   check_bible.py <作品文件夹>
 
@@ -43,6 +43,10 @@ def table(path, heading, cols):
             continue
         out.append(dict(zip(head, r)))
     return out
+
+
+def has(path, heading):
+    return path.is_file() and re.search(rf"^##\s*{heading}\s*$", path.read_text("utf-8-sig"), re.M)
 
 
 def nums(text):
@@ -176,6 +180,75 @@ def main():
         notes.append(f"有 {kept} 条伏笔留给续作，本季会显得没讲完")
     if len(plants) >= 4 and final > len(plants) / 2:
         notes.append(f"{len(plants)} 条伏笔有 {final} 条堆在最后一集收，考虑提前几条")
+
+    # 秘密
+    if has(fe, "秘密表"):
+        for r in table(fe, "秘密表", ["编号", "秘密", "为什么瞒着", "观众知道集", "揭开集", "谁受伤"]):
+            tag = f"秘密 {r['编号']}「{r['秘密'][:12]}」"
+            a, b = nums(r["观众知道集"]), nums(r["揭开集"])
+            in_range(a + b, tag)
+            if not b and "续作" not in r["揭开集"]:
+                errors.append(f"{tag} 没写哪一集揭开")
+            if a and b and a[0] > b[0]:
+                errors.append(f"{tag} 角色第{b[0]}集就揭开了，观众第{a[0]}集才知道")
+            for c in ("为什么瞒着", "谁受伤"):
+                if r[c] in NONE:
+                    errors.append(f"{tag} 没写「{c}」")
+    else:
+        notes.append("没有秘密表。靠人物关系吸引人的作品，建议用信息差（见 hooks.md）")
+
+    # 钩子
+    if has(fe, "钩子表"):
+        hooks = {}
+        for r in table(fe, "钩子表", ["集", "集尾钩", "类型", "观众会问", "回答集"]):
+            n = nums(r["集"])
+            if len(n) != 1:
+                errors.append(f"钩子表：集号「{r['集']}」应当是一个数字")
+                continue
+            n = n[0]
+            in_range([n], "钩子表")
+            hooks[n] = r["类型"]
+            if r["集尾钩"] in NONE:
+                errors.append(f"第{n}集没有集尾钩；安静收尾就写余味型")
+            ans = nums(r["回答集"])
+            in_range(ans, f"第{n}集的集尾钩")
+            if ans and ans[0] < n:
+                errors.append(f"第{n}集的集尾钩写着第{ans[0]}集回答，时间倒了")
+            elif not ans and "续作" not in r["回答集"] and "余味" not in r["类型"] and n != total:
+                errors.append(f"第{n}集的集尾钩没写哪一集回答")
+        gap = [n for n in range(1, total + 1) if n not in hooks]
+        if hooks and gap:
+            errors.append(f"钩子表缺第 {'、'.join(map(str, gap))} 集")
+        for n in sorted(hooks):
+            if hooks[n] and hooks[n] == hooks.get(n + 1) == hooks.get(n + 2):
+                notes.append(f"第{n}到{n + 2}集的集尾钩都是「{hooks[n]}」，会腻")
+        if total >= 8 and hooks and not any("余味" in t for t in hooks.values()):
+            notes.append("整季没有一集用余味收尾，观众没有喘气的地方")
+    else:
+        notes.append("没有钩子表（见 hooks.md）")
+
+    # 歌曲
+    fs = root / "07-乐队与歌曲.md"
+    if fs.is_file():
+        songs = table(fs, "歌曲表", ["歌", "首次出现集", "再次出现集", "意思怎么变"])
+        for r in songs:
+            a, b = nums(r["首次出现集"]), nums(r["再次出现集"])
+            in_range(a + b, f"歌曲「{r['歌']}」")
+            if a and any(x < a[0] for x in b):
+                errors.append(f"歌曲「{r['歌']}」再次出现早于首次出现")
+        if songs and not any(len(nums(r["首次出现集"]) + nums(r["再次出现集"])) >= 3 for r in songs):
+            notes.append("没有一首歌出现过三次，主打歌的分量可能不够")
+
+    # 人物设定图
+    fd = root / "06-人物设定图.md"
+    if fd.is_file():
+        design = fd.read_text("utf-8-sig")
+        for c in cast:
+            if not has(fd, re.escape(c)):
+                notes.append(f"人物设定图里没有「{c}」")
+        colors = re.findall(r"代表色\**\s*[：:].*?(#[0-9A-Fa-f]{6})", design)
+        for c in sorted({c.upper() for c in colors if [x.upper() for x in colors].count(c.upper()) > 1}):
+            notes.append(f"有两个角色的代表色都是 {c}")
 
     # 能力
     if fp.is_file():

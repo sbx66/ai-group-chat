@@ -2,7 +2,7 @@
 """在 Bangumi 番组计划的公开接口里查番剧，用来找参考和防撞梗。只用标准库。
 
   bgm_lookup.py 孤独摇滚               按作品名搜
-  bgm_lookup.py --tag 魔法少女 --tag 致郁   按标签找（同时满足），评分高的在前
+  bgm_lookup.py --tag 魔法少女 --tag 致郁   按标签找（同时满足），看的人多的在前
   bgm_lookup.py --id 9717 --episodes   看一部作品和它的分集
 """
 import argparse
@@ -65,7 +65,7 @@ def main():
             flt["tag"] = a.tag
         items = call(
             f"/v0/search/subjects?limit={max(1, min(a.limit, 20))}",
-            {"keyword": " ".join(a.keyword), "sort": "match" if a.keyword else "rank", "filter": flt},
+            {"keyword": " ".join(a.keyword), "sort": "match" if a.keyword else "heat", "filter": flt},
         ).get("data") or []
     else:
         p.error("给一个关键词、--tag 或 --id")

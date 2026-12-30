@@ -14,6 +14,13 @@
 | [Brandon Sanderson：魔法三定律讲义](https://www.brandonsanderson.com/blogs/blog/guide-to-sandersons-laws-of-magic-lecture-notes) | 软硬体系、限制大于能力、深挖不加新 |
 | 机核：[世界观构筑方法论（一）](https://www.gcores.com/articles/152305)、[（二）](https://www.gcores.com/articles/152854) | 世界观条目清单、小而可信的世界、从矛盾来源设计势力 |
 | [机核：五种魔法体系探讨](https://www.gcores.com/articles/208320) | 力量来源与主题的对应 |
+| [Real Sound：花田十辉谈《少女乐队的呐喊》](https://realsound.jp/movie/2024/08/post-1747342.html)（[下](https://realsound.jp/movie/2024/08/post-1747342_2.html)） | 乐队成员怎么搭配、主角不讨喜也行、选真实城市 |
+| [Real Sound：Sanzigen 松浦裕晓谈《MyGO!!!!!》](https://realsound.jp/movie/2024/10/post-1814313.html) | 三渲二加手工重修、固定机位、第一人称 |
+| [総研：平山理志与酒井和男谈《少女乐队的呐喊》](https://0115765.com/archives/86941) | 为什么选三维、音乐题材的制作难点 |
+| [note：かんぼつ评《MyGO!!!!!》](https://note.com/mcita/n/n0acc2ed32330)（观众评论） | 第 7 集"一场戏两种滋味"的拆解 |
+| [腾讯新闻：MyGO 人气"大爆特爆"了两年](https://news.qq.com/rain/a/20250103A0A64H00)（媒体评论） | 走红的场内外原因、《Ave Mujica》首日播放 |
+| [Sakuga Blog：动画前期的设计工作](https://blog.sakugabooru.com/2017/07/21/the-pre-production-of-anime-3-design-work/) | 人物、美术、道具、色彩设计各管什么 |
+| [果壳/澎湃：三渲二与《灌篮高手》](https://m.thepaper.cn/newsDetail_forward_22895646)、[CGWORLD：赛璐璐风三维](https://cgworld.jp/article/201609-cedec-cell.html) | 三渲二原理、动作捕捉加手工调整、阴影为什么难 |
 | 萌娘百科：[世界系](https://zh.moegirl.org.cn/世界系)、[空气系](https://zh.moegirl.org.cn/空气系)、[单元剧](https://zh.moegirl.org.cn/单元剧) | 类型定义、单元剧优缺点 |
 | [Bangumi 番组计划](https://bgm.tv) 公开接口 | 真实番剧的分集标题和简介，用来归纳分集结构 |
 
@@ -24,11 +31,14 @@
 - TV Tropes「So You Want To: Write a Shonen Series」：少年战斗作品的升级陷阱、配角戏份。该站拒绝自动访问。
 - 公募 Guide（koubo.jp）的剧本格式说明。
 - 起承转合、《全职猎人》念能力"制约与誓约"的英文分析文章。
+- 《MyGO!!!!!》编剧綾奈ゆにこ、监督柿本广大的访谈（Febri、Anime Recorder）：从人物关系和感情出发写剧情、画人物关系图、第 7 集结尾来自推想每个人当时的感受。两家网站已打不开。
+- 《Ave Mujica》的差评归纳：来自知乎、B 站、虎扑等个人评论，不是调查数据。
+- 《少女乐队的呐喊》"插画风"阴影的说明、角色设定图"不变项/可变项"的做法。
 - 国内漫剧/动态漫制作教程：单集时长、开头 3 秒。各家说法不一，多为个人经验。
 
 ## 自己的归纳，别当成行业标准
 
-12 集骨架表、伏笔"三次法"和"三分之二"、剧本字数估计、题材手册里的"滥了/换法"，都来自样本观察和经验判断。遇到更合适的写法就换。
+12 集骨架表、五层钩子和集尾七种的分类、乐队番"四条路"、伏笔"三次法"和"三分之二"、剧本字数估计、题材手册里的"滥了/换法"，都来自样本观察和经验判断。遇到更合适的写法就换。
 
 ## 以后还可以去哪查
 
