@@ -51,14 +51,27 @@ def main():
     else:
         sys.exit("找不到 Blender。装好 Blender 后把它的路径填进环境变量 BLENDER；或者 pip install bpy（bpy 只支持特定的 Python 版本，见 references/blender.md）")
     log = os.path.join(a.out, "blender.log")
+    for d in ("raw", "frames"):                       # 清掉上次的图，免得混进旧画面
+        shutil.rmtree(os.path.join(a.out, d), ignore_errors=True)
+    count = lambda: sum(len(glob.glob(os.path.join(a.out, d, "*[0-9ab].png"))) for d in ("raw", "frames"))
+    seen, said, state = 0, set(), ""
     with open(log, "w", encoding="utf-8") as lf:
-        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
-        for line in p.stdout:
-            lf.write(line); lf.flush()
-            if line.startswith("STORYBOARD:"):
-                print(line.rstrip(), flush=True)
-        p.wait()
-    if p.returncode or "STORYBOARD: OK" not in open(log, encoding="utf-8").read():
+        while state != "OK":
+            state = ""
+            p = subprocess.Popen(cmd + (["--resume"] if seen else []), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+            for line in p.stdout:
+                lf.write(line); lf.flush()
+                if line.startswith("STORYBOARD: "):
+                    m = line[12:].strip()
+                    if m in ("OK", "MORE"):
+                        state = m
+                    elif m not in said:
+                        said.add(m); print(m, flush=True)
+            p.wait()
+            if state != "OK" and count() <= seen:      # 没出错误标记但也没进展，才算真失败
+                break
+            seen = count()
+    if state != "OK":
         print("".join(open(log, encoding="utf-8").readlines()[-15:]))
         sys.exit("Blender 出错了，完整日志：" + log)
     from finish import finish

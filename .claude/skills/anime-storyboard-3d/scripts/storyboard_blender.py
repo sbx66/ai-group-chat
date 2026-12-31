@@ -1000,11 +1000,23 @@ def main(argv):
     scene.camera = bpy.data.objects[manifest[0]["cams"][0]]
     os.makedirs(os.path.join(out, "raw"), exist_ok=True)
 
+    resume, budget, done = "--resume" in argv, opt("--budget", 60), [0]
+
     def shoot(path, frame, cam):
+        """渲一张。先写临时文件再改名，半张图不会被当成渲好了。
+        无显卡的软件驱动每渲一张会漏一批内存映射，几百张后必崩，所以渲够 budget 张就退出，由 run.py 重开接着渲。"""
+        if resume and os.path.exists(path):
+            return
+        if done[0] >= budget:
+            print("STORYBOARD: MORE", flush=True)
+            sys.stdout.flush()
+            os._exit(0)
         scene.frame_set(frame)
         scene.camera = bpy.data.objects[cam]
-        r.filepath = path
+        r.filepath = path[:-4] + ".part.png"
         bpy.ops.render.render(write_still=True)
+        os.replace(r.filepath, path)
+        done[0] += 1
 
     binds = [(m, m.camera) for m in scene.timeline_markers]
     for m, _ in binds:                                # 渲染单格时先解绑，否则标记会抢相机
@@ -1057,7 +1069,7 @@ def main(argv):
             if gs:
                 for o, sc in saved:
                     o.scale = sc
-        print("STORYBOARD: cut %s done" % e["cut"], flush=True)
+        print("STORYBOARD: 镜头 %s 静帧完成" % e["cut"], flush=True)
     if animatic:
         os.makedirs(os.path.join(out, "frames"), exist_ok=True)
         for e in manifest:
@@ -1066,7 +1078,7 @@ def main(argv):
             still = e["move"] == "FIX" and "b.png" not in "".join(e["files"])
             for q in range(0, 1 if still else e["frames"], step):
                 shoot(os.path.join(out, "frames", "f%05d.png" % (e["start"] + q)), e["start"] + q, e["cams"][0])
-            print("STORYBOARD: animatic cut %s done" % e["cut"], flush=True)
+            print("STORYBOARD: 镜头 %s 视频帧完成" % e["cut"], flush=True)
     for m, c in binds:
         m.camera = c
     scene.frame_set(1)

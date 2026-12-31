@@ -6,7 +6,7 @@
 
 - 用户电脑有 Blender：`run.py` 会自动找常见安装位置；找不到就设 `BLENDER=完整路径`。
 - 没有 Blender 的机器：`pip install bpy pillow numpy`。`bpy` 对 Python 版本要求很死（5.3 对应 Python 3.13），建议单独建虚拟环境。
-- Linux 服务器没显卡：EEVEE 报 `libEGL.so.1` 或 Vulkan 错误，就装 `libegl1 libgl1-mesa-dri mesa-vulkan-drivers libgles2`。能跑，但 480p 每张约 2–7 秒，视频要在后台渲染。
+- Linux 服务器没显卡：EEVEE 报 `libEGL.so.1` 或 Vulkan 错误，就装 `libegl1 libgl1-mesa-dri mesa-vulkan-drivers libgles2`。能跑，但 480p 每张约 2–7 秒，视频要在后台渲染。这种软件驱动连续渲几百张会崩，`run.py` 每 60 张自动重开 Blender 接着渲；直接调用 `storyboard_blender.py` 就得自己加 `--budget` 和 `--resume`。
 - 视频需要 `ffmpeg`。中文字体找不到时设 `STORYBOARD_FONT`。
 
 ## 产物怎么用
