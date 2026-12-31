@@ -13,13 +13,13 @@ BAD = re.compile(r'[<>:"/\\|?*\x00-\x1f]')  # Windows 不允许出现在文件�
 
 
 def expand(text, n):
-    """把分集表、钩子表里示范用的第 1 集那一行，铺成 n 行。"""
+    """把分集表、情绪曲线、钩子表里示范用的第 1 集那一行，铺成 n 行。"""
     out = []
     heading = ""
     for line in text.splitlines():
         if line.startswith("## "):
             heading = line[3:].strip()
-        if heading in ("分集表", "钩子表") and line.startswith("| 1 |"):
+        if heading in ("分集表", "情绪曲线", "钩子表") and line.startswith("| 1 |"):
             cells = line.count("|") - 2
             out += [line] + [f"| {i} |" + " 【】 |" * cells for i in range(2, n + 1)]
         else:

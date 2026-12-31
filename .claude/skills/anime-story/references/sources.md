@@ -24,6 +24,23 @@
 | [日文维基：出崎統](https://ja.wikipedia.org/wiki/出崎統)、[note：川口秀树论出崎统](https://note.com/xinzuzhai/n/n44e9a07b7c2a) | 止绘（Harmony）、重复镜头、用光写情绪 |
 | 萌娘百科：[世界系](https://zh.moegirl.org.cn/世界系)、[空气系](https://zh.moegirl.org.cn/空气系)、[单元剧](https://zh.moegirl.org.cn/单元剧) | 类型定义、单元剧优缺点 |
 | [Bangumi 番组计划](https://bgm.tv) 公开接口 | 真实番剧的分集标题和简介，用来归纳分集结构 |
+| [MovieWalker：山田尚子谈《利兹与青鸟》](https://press.moviewalker.jp/news/article/144196/)、[谈《你的颜色》](https://press.moviewalker.jp/news/article/1214230/p2/) | 心情说成话就会坏掉；视线方向、腿的朝向写性格 |
+| [Real Sound：杉本穗高评《声之形》](https://realsound.jp/movie/2016/09/post-2808.html)（影评） | 脚和侧脸、从背后拍重要台词、跳过过程让观众想象 |
+| [EXD：今井有文谈《国王排名》《进击的巨人》](https://exp-d.com/interview/18653/) | 用走路方式区分性格 |
+| [机核：《未闻花名》十周年回顾](https://www.gcores.com/articles/142242)（投稿评论） | 用食物和饭桌写关系远近 |
+| [B-ch：大河内一楼访谈](https://www.b-ch.com/contents/feat_anitsubo/backnumber/vol_3/p01.html)（第 1 页） | 配角也要有自己的愿望 |
+| [note：发型和发色怎么选](https://note.com/sue02_harine/n/n058d65df54e5)（画师教程） | 从性格倒推发色；明度彩度改变印象 |
+| [JVMG：下垂眼与上挑眼](https://jvmg.iuk.hdm-stuttgart.de/2020/08/19/tiny-use-case-01-part-iii-eyes-wide-open-tareme-and-tsurime-as-predictors-of-character-demeanor/)（斯图加特媒体学院） | 眼型和性格标签的关系；本 skill 用更新的数据重算过，方向一致 |
+
+## 自己做的统计
+
+| 数据 | 用了多少 | 用在哪 |
+|---|---|---|
+| [Bangumi Archive](https://github.com/bangumi/Archive) 全量导出，2026-12-29，条目信息为 CC BY-SA | 电视番 3202 部、单季番 1457 部共 17589 集、角色 60647 个 | `data-findings.md`；身高、年龄、主角人数；`scripts/anime_index.tsv.gz` 是从中整理的 8919 部索引，只有名称、年月、集数、评分和标签，同样按 CC BY-SA 提供 |
+| [VNDB](https://vndb.org/d14) 数据库导出，2026-12 下载，ODbL 协议 | 视觉小说主要角色 33243 个 | `appearance.md` 的发色、发型、眼型和性格 |
+| [AniList](https://anilist.co) 公开接口 | 人气前 2000 的电视番，只留了汇总结果 | `data-findings.md` 第二节 |
+
+统计办法的局限：标签是网友打的，多少不匀；分集简介靠关键词认事件，会漏会错；评分只代表 Bangumi、AniList 的用户；相关不等于因果。情绪曲线的五种走势、"存欠取找零"、每种情绪的写法，是看样本后的归纳，不是统计结果。
 
 桑德森自己说这些"定律"只是他个人的写作准则，不是必须遵守的规矩。
 
@@ -36,7 +53,9 @@
 - 《Ave Mujica》的差评归纳：来自知乎、B 站、虎扑等个人评论，不是调查数据。
 - 《少女乐队的呐喊》"插画风"阴影的说明、角色设定图"不变项/可变项"的做法。
 - 冷开场、A/B 段、中插卡、下集预告的常见时长：来自日文教程和问答的摘要，各作品差别很大。
-- 山田尚子用手脚动作写感情：来自影评摘要。
+- 冈田麿里谈写哭戏（澎湃新闻专访《朝花夕誓》）：不刻意催泪，写人人经历过的瞬间。网页拒绝访问。
+- Reagan 等人 2016 年的论文《The emotional arcs of stories are dominated by six basic shapes》：英文小说的六种情绪走势。
+- 剪影测试、每人 3 到 4 种颜色、三角方圆轮廓：常见的角色设计教程。
 
 ## 自己的归纳，别当成行业标准
 

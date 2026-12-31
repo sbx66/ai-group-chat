@@ -30,7 +30,7 @@ def call(path, body=None):
             sys.exit("没有找到这个编号的作品。")
         sys.exit(f"Bangumi 拒绝了请求（{e.code}）。改用联网搜索。")
     except (urllib.error.URLError, TimeoutError, ValueError) as e:
-        sys.exit(f"连不上 Bangumi（{e}）。改用联网搜索；都不行就凭已有知识写，并注明未核对。")
+        sys.exit(f"连不上 Bangumi（{e}）。先用 trend.py 查离线数据，再联网搜索；都不行就凭已有知识写，并注明未核对。")
 
 
 def clean(text, limit):

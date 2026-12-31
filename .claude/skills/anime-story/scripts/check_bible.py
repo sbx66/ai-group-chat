@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""检查作品文件夹里的硬伤：集数、角色、伏笔、秘密、钩子、能力、歌曲、人物设定图。只用标准库。
+"""检查作品文件夹里的硬伤：集数、角色、情绪曲线、伏笔、秘密、钩子、能力、歌曲、人物设定图。只用标准库。
 
   check_bible.py <作品文件夹>
 
@@ -148,6 +148,34 @@ def main():
                 if b - a > 4:
                     notes.append(f"角色「{c}」第{a + 1}到{b - 1}集连续消失，观众可能忘了")
 
+    # 情绪曲线
+    mood = {}
+    if has(fe, "情绪曲线"):
+        for r in table(fe, "情绪曲线", ["集", "分", "观众的心情", "靠哪件事"]):
+            n = nums(r["集"])
+            v = re.fullmatch(r"([+＋\-−–－]?)\s*(\d+)", r["分"])
+            if len(n) != 1 or not v or int(v[2]) > 5:
+                errors.append(f"情绪曲线：第「{r['集']}」集的分「{r['分']}」应当是 −5 到 +5 的整数")
+                continue
+            in_range(n, "情绪曲线")
+            if n[0] in mood:
+                errors.append(f"情绪曲线里第{n[0]}集出现了两次")
+            mood[n[0]] = int(v[2]) * (-1 if v[1] in tuple("-−–－") else 1)
+        gap = [n for n in range(1, total + 1) if n not in mood]
+        if mood and gap:
+            errors.append(f"情绪曲线缺第 {'、'.join(map(str, gap))} 集")
+        if len(mood) >= 6 and max(mood.values()) - min(mood.values()) < 6:
+            notes.append(f"情绪曲线太平，最高 {max(mood.values()):+d}、最低 {min(mood.values()):+d}；最好至少差 6（见 emotion.md）")
+        for n in sorted(mood):
+            if n > 2 and mood[n] == mood.get(n - 1) == mood.get(n - 2):
+                notes.append(f"第{n - 2}到{n}集的情绪都是 {mood[n]:+d}，观众会麻木")
+        if len(mood) >= 6:
+            low = min(sorted(mood), key=mood.get)
+            if low == total:
+                notes.append("全季最低点在最后一集，结尾没有给观众一点光")
+            elif low - 1 in mood and mood[low - 1] < 0:
+                notes.append(f"最重的第{low}集前面一集也偏重，先给一集轻的会更疼")
+
     # 伏笔
     final = 0
     plants = table(fe, "伏笔台账", ["编号", "伏笔", "埋设集", "提醒集", "回收集", "回收后改变了什么"])
@@ -250,6 +278,22 @@ def main():
         for c in sorted({c.upper() for c in colors if [x.upper() for x in colors].count(c.upper()) > 1}):
             notes.append(f"有两个角色的代表色都是 {c}")
 
+        if has(fd, "全员外形表"):
+            looks = table(fd, "全员外形表", ["角色", "身高", "发色", "发型和刘海", "眼型", "第一眼像", "其实"])
+            for r in looks:
+                if r["角色"] not in cast:
+                    errors.append(f"全员外形表里的「{r['角色']}」不在角色表里")
+                if r["其实"] in NONE:
+                    notes.append(f"全员外形表：「{r['角色']}」没写「其实」，只有第一印象")
+            for i, x in enumerate(looks):
+                for y in looks[i + 1:]:
+                    same = [c for c in ("发色", "发型和刘海", "眼型") if x[c] not in NONE and x[c] == y[c]]
+                    if len(same) >= 2:
+                        notes.append(f"「{x['角色']}」和「{y['角色']}」的{'、'.join(same)}都一样，容易认错")
+            tall = [int(m[0]) for r in looks if (m := re.search(r"\d{2,3}", r["身高"]))]
+            if len(tall) >= 3 and max(tall) - min(tall) < 10:
+                notes.append(f"全员身高只差 {max(tall) - min(tall)} 厘米，站一排分不出来")
+
     # 能力
     if fp.is_file():
         for r in table(fp, "能力表", ["能力", "使用者", "不能做什么", "代价", "首次展示集", "关键使用集"]):
@@ -273,6 +317,11 @@ def main():
         for c in cast:
             row = " ".join({None: " ·", False: " ●", True: " ○"}[seen[c].get(n)] for n in range(1, total + 1))
             print(f"      {row}  {c}")
+    if mood:
+        print("情绪曲线（上面是幸福，下面是难受）")
+        for lv in range(5, -6, -1):
+            if lv == 0 or lv in mood.values():
+                print(f"  {f'{lv:+d}' if lv else ' 0'}  " + " ".join(" ●" if mood.get(n) == lv else " -" if lv == 0 else "  " for n in range(1, total + 1)))
     print(f"\n错误 {len(errors)} 个")
     for e in errors:
         print("  ✗", e)

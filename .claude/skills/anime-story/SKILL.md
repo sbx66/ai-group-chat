@@ -1,6 +1,6 @@
 ---
 name: anime-story
-description: 动漫原创企划与剧情创作：先用选择题问清作者要什么，再自动建好作品文件夹，写出世界观、角色、整季分集、集尾钩子、画风与制作形式（2D/三渲二/3D）、人物设定图说明、乐队与歌曲、单集剧本；也能做力量体系、查同类番防撞梗、检查设定和伏笔漏洞。只要用户想编动漫、番剧、国漫、漫画的故事，就用这个 skill，哪怕只说大白话，比如"帮我编个动漫剧情""我要写个乐队番""写个像 MyGO 那样的""想个世界观""设计一套能力""这集结尾没钩子""定一下画风和人设""分一下 13 集""写第一集剧本""这个剧情跟哪部番撞了"。Use for original anime/manga concepts, hooks, worldbuilding, visual style, character design briefs, season outlines and episode scripts. 不用于：真人短剧、竖屏漫剧、推荐番剧或单纯查番剧资讯、直接生成图片和视频、英文网文连载。
+description: 动漫原创企划与剧情创作：先用选择题问清作者要什么，再自动建好作品文件夹，写出世界观、角色、长相搭配、整季分集、情绪曲线、集尾钩子、画风与制作形式（2D/三渲二/3D）、人物设定图说明、乐队与歌曲、单集剧本；也能做力量体系、查同类番防撞梗、检查设定和伏笔漏洞。只要用户想编动漫、番剧、国漫、漫画的故事，就用这个 skill，哪怕只说大白话，比如"帮我编个动漫剧情""我要写个乐队番""写个像 MyGO 那样的""想个世界观""设计一套能力""这集结尾没钩子""这段不够虐、不够燃、哭不出来""角色长什么样好""定一下画风和人设""分一下 13 集""写第一集剧本""这个剧情跟哪部番撞了""我想写异世界，这题材是不是烂大街了"。Use for original anime/manga concepts, hooks, worldbuilding, visual style, character design briefs, season outlines and episode scripts. 不用于：真人短剧、竖屏漫剧、推荐番剧或单纯查番剧资讯、直接生成图片和视频、英文网文连载。
 ---
 
 # 动漫剧情创作
@@ -15,9 +15,11 @@ description: 动漫原创企划与剧情创作：先用选择题问清作者要�
 | "想几个点子" | 3 个方向，核心矛盾要不同，不能只是换皮 | 直接回复，每个 100 字左右 |
 | "只要世界观/角色/画风/分集" | 只做那一块，缺的前提自己补上并注明 | 对应的一个文件 |
 | "没钩子/不够上头" | 读 `references/hooks.md`，先找出缺哪一层，再改 | 改好的分集或剧本 |
+| "不够虐/不燃/没感觉" | 读 `references/emotion.md`，从第六节往回查，多半是前面没铺够 | 改好的那几集，说清铺在哪 |
+| "长什么样/长相撞了" | 读 `references/appearance.md` | 全员外形表 + 人物设定图 |
 | "写第 N 集" | 先读已有文件，再写剧本，写完回填各张表 | `剧本/第NN集.md` |
 | "帮我看看有没有问题" | 按 `references/quality-check.md` 审 | 问题清单，按严重程度排 |
-| "跟谁撞了" | 运行查番工具，再联网搜 | 相似点对照 + 怎么改开 |
+| "跟谁撞了""这题材烂大街了吗" | 运行 `trend.py` 和查番工具，再联网搜 | 相似点对照 + 怎么改开 |
 
 用户多半不懂行话。对话里用大白话，术语第一次出现时顺手解释。
 
@@ -43,9 +45,10 @@ description: 动漫原创企划与剧情创作：先用选择题问清作者要�
 
 ### 3. 查同类
 
-读 `references/genres.md` 里对应题材的部分；乐队、音乐、剧团类读 `references/band-anime.md`。然后查 3 到 5 部同类番：
+读 `references/genres.md` 里对应题材的部分；乐队、音乐、剧团类读 `references/band-anime.md`。想知道什么题材挤、什么设定用滥了，读 `references/data-findings.md`。然后查 3 到 5 部同类番：
 
 ```bash
+python3 <本skill目录>/scripts/trend.py 乐队 悬疑                       # 不用联网：这个组合挤不挤、谁写过
 python3 <本skill目录>/scripts/bgm_lookup.py 作品名                       # 按作品名搜
 python3 <本skill目录>/scripts/bgm_lookup.py --tag 乐队 --tag 原创        # 找同题材热门作品，标签越少结果越多
 python3 <本skill目录>/scripts/bgm_lookup.py --id 428735 --episodes      # 看分集剧情
@@ -71,8 +74,8 @@ python3 <本skill目录>/scripts/new_project.py "作品名" --episodes 13 --band
 | `01-世界观.md` | `references/worldbuilding.md`。现实题材把"一处改动"写成这座城、这个圈子的特殊处境 |
 | `02-力量体系.md` 有能力或竞技时 | `references/power-system.md` |
 | `03-角色.md` | `references/characters.md` |
-| `04-分集构成.md` 分集、伏笔、秘密、钩子四张表 | `references/series-composition.md` 和 `references/hooks.md` |
-| `05-画风与视觉.md`、`06-人物设定图.md` | `references/visual-style.md` |
+| `04-分集构成.md` 分集、情绪曲线、伏笔、秘密、钩子五张表 | `references/series-composition.md`、`references/emotion.md` 和 `references/hooks.md` |
+| `05-画风与视觉.md`、`06-人物设定图.md` | `references/visual-style.md` 和 `references/appearance.md` |
 | `07-乐队与歌曲.md` 乐队、音乐题材 | `references/band-anime.md` |
 | `剧本/第01集.md` | `references/script-format.md`，再翻一遍 `references/anime-feel.md` 第三、四、六节 |
 
@@ -84,7 +87,7 @@ python3 <本skill目录>/scripts/new_project.py "作品名" --episodes 13 --band
 python3 <本skill目录>/scripts/check_bible.py <作品文件夹>
 ```
 
-它查死规矩：集数断档、伏笔和秘密没收、集尾钩子没下文、角色退场后又出现、能力没代价。报"错误"的要改到没有；"提醒"的逐条判断，有意为之可以保留。
+它会画出登场图和情绪曲线，并查死规矩：集数断档、伏笔和秘密没收、集尾钩子没下文、角色退场后又出现、能力没代价。报"错误"的要改到没有；"提醒"的逐条判断，有意为之可以保留。
 
 工具看不出好不好看，所以再按 `references/quality-check.md` 自己审一遍并动手改，别只列问题。
 
@@ -103,7 +106,8 @@ python3 <本skill目录>/scripts/check_bible.py <作品文件夹>
 - **情节由选择推动。** 每集主角至少做一个有代价的决定。巧合可以让事情变糟，不能帮主角脱身。
 - **钩子勾在人身上。** 观众追的是"他们会怎样"，不是"又来了什么"。
 - **设定要在画面里出现。** 观众看不到的设定只写一行，不展开。
-- **别解释情绪。** 角色不说"我好孤独"，让他多摆一副碗筷。
+- **别解释情绪。** 角色不说"我好孤独"，让他多摆一副碗筷。观众先看见他拥有过，才会为失去难过。
+- **数字只用来避坑。** 统计说的是别人常怎么做，不是该怎么做。
 - **名字要像那个世界的人取的。** 避开被 AI 用滥的姓名和"某某之力""暗影议会"式的空泛称呼。
 - **未成年角色不写性化内容**，剧情和设定图都一样。
 
