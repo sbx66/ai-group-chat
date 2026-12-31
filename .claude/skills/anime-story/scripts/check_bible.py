@@ -152,6 +152,8 @@ def main():
     mood = {}
     if has(fe, "情绪曲线"):
         for r in table(fe, "情绪曲线", ["集", "分", "观众的心情", "靠哪件事"]):
+            if "【" in r["分"]:  # 没填的模板，前面已经报过
+                continue
             n = nums(r["集"])
             v = re.fullmatch(r"([+＋\-−–－]?)\s*(\d+)", r["分"])
             if len(n) != 1 or not v or int(v[2]) > 5:
