@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""一条命令出分镜：体检 → Blender 渲染 → 特效 → 分镜表 →（可选）动态分镜视频。
+  python3 run.py shots.json 输出目录 [--blend 我的场景.blend] [--animatic] [--only 3,5] [--res 960] [--step 2]
+需要：Blender 4.2+（或 pip install bpy）、Pillow、numpy；视频另需 ffmpeg。"""
+import argparse
+import glob
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+sys.dont_write_bytecode = True
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+
+def find_blender():
+    c = [os.environ.get("BLENDER", ""), shutil.which("blender") or "", "/Applications/Blender.app/Contents/MacOS/Blender"]
+    c += sorted(glob.glob("C:/Program Files/Blender Foundation/Blender*/blender.exe"), reverse=True)
+    return next((x for x in c if x and os.path.exists(x)), None)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("shots"); ap.add_argument("out")
+    ap.add_argument("--blend"); ap.add_argument("--animatic", action="store_true")
+    ap.add_argument("--only", default=""); ap.add_argument("--res", type=int, default=960)
+    ap.add_argument("--step", type=int, default=2); ap.add_argument("--samples", type=int, default=16)
+    ap.add_argument("--force", action="store_true", help="体检有错误也继续")
+    a = ap.parse_args()
+    from check_shots import check
+    errs, warns, total, fps = check(json.load(open(a.shots, encoding="utf-8")))
+    for x in errs:
+        print("[错误]", x)
+    for x in warns:
+        print("[提醒]", x)
+    if errs and not a.force:
+        sys.exit("有错误，先改分镜（或加 --force 强行渲染）")
+    os.makedirs(a.out, exist_ok=True)
+    args = [os.path.abspath(a.shots), os.path.abspath(a.out), "--res", str(a.res), "--step", str(a.step), "--samples", str(a.samples)]
+    args += ["--animatic"] if a.animatic else []
+    args += ["--only", a.only] if a.only else []
+    b, script = find_blender(), os.path.join(HERE, "storyboard_blender.py")
+    if b:
+        cmd = [b, "-b"] + ([os.path.abspath(a.blend)] if a.blend else ["--factory-startup"]) + ["--python-exit-code", "1", "-P", script, "--"] + args
+    elif importlib.util.find_spec("bpy"):
+        boot = "import sys,runpy,bpy;sys.argv=sys.argv[1:];" + ("bpy.ops.wm.open_mainfile(filepath=%r);" % os.path.abspath(a.blend) if a.blend else "") + "runpy.run_path(sys.argv[0],run_name='__main__')"
+        cmd = [sys.executable, "-c", boot, script] + args
+    else:
+        sys.exit("找不到 Blender。装好 Blender 后把它的路径填进环境变量 BLENDER；或者 pip install bpy（bpy 只支持特定的 Python 版本，见 references/blender.md）")
+    log = os.path.join(a.out, "blender.log")
+    with open(log, "w", encoding="utf-8") as lf:
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+        for line in p.stdout:
+            lf.write(line); lf.flush()
+            if line.startswith("STORYBOARD:"):
+                print(line.rstrip(), flush=True)
+        p.wait()
+    if p.returncode or "STORYBOARD: OK" not in open(log, encoding="utf-8").read():
+        print("".join(open(log, encoding="utf-8").readlines()[-15:]))
+        sys.exit("Blender 出错了，完整日志：" + log)
+    from finish import finish
+    names = finish(json.load(open(a.shots, encoding="utf-8")), a.out, a.animatic)
+    print("完成：", os.path.abspath(a.out))
+    print("  分镜表：", "、".join(names), "+ storyboard.pdf\n  总览：overview.png\n  可编辑工程：storyboard.blend" + ("\n  动态分镜：animatic.mp4" if os.path.exists(os.path.join(a.out, "animatic.mp4")) else ""))
+
+
+if __name__ == "__main__":
+    main()

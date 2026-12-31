@@ -1,0 +1,24 @@
+{
+  "title": "示范 B：副歌爆发（LIVE 戏，150 BPM，一拍约 10 帧）",
+  "aspect": "16:9", "fps": 24, "set": "stage", "mood": "stage", "axis_side": -1,
+  "characters": [
+    {"id": "主唱", "hair": "#8f93a8", "eyes": "#c47a4a", "hairstyle": "bob", "height": 1.54, "pos": [0, -0.6], "face": 0, "pose": "sing", "expr": "sing"},
+    {"id": "吉他", "hair": "#e0a0b8", "eyes": "#6a86b8", "hairstyle": "long", "accent": "#3fa7c9", "height": 1.60, "pos": [-1.5, 0], "face": 12, "pose": "guitar", "expr": "smile"},
+    {"id": "贝斯", "hair": "#d9b98a", "eyes": "#5f8f74", "hairstyle": "pony", "accent": "#e0b23c", "height": 1.63, "pos": [1.5, 0], "face": -12, "pose": "guitar", "expr": "neutral"},
+    {"id": "鼓手", "hair": "#2c2f45", "eyes": "#9a6fc0", "hairstyle": "short", "accent": "#b04a5a", "height": 1.60, "pos": [0, 1.7], "face": 0, "pose": "drums", "expr": "angry"}
+  ],
+  "shots": [
+    {"view": "crane_top", "dur": "3+08", "action": "从灯架上方俯冲到舞台。", "se": "前奏最后一小节", "why": "开场先给空间，8 拍落在主唱身上"},
+    {"view": "instrument", "target": "吉他", "dur": "0+20", "action": "拨弦。", "se": "吉他重音", "why": "卡在第 1 拍"},
+    {"view": "front34", "target": "鼓手", "size": "WS", "el": 16, "roll": 12, "lens": 32, "move": "SHAKE", "dur": "0+20", "action": "鼓棒砸下。", "se": "军鼓", "why": "画面跟着鼓点震"},
+    {"view": "front", "target": "主唱", "size": "CU", "move": "CRASH", "dur": "1+16", "dialogue": "主唱：（副歌第一句）", "fx": ["speedlines"], "why": "急推到脸，副歌正式进"},
+    {"view": "front34", "target": "主唱", "size": "KS", "lens": 28, "move": "ORBIT", "amount": 130, "dur": "3+08", "action": "绕着主唱转大半圈，带出身后的队友和灯海。", "ok": "环绕本来就要越轴", "why": "3D 最大的优势，手绘很难画"},
+    {"view": "stage_back", "dur": "1+16", "action": "从鼓手背后看出去，满场荧光棒。", "ok": "LIVE 换到舞台背面", "why": "乐手看到的世界"},
+    {"view": "sky", "cast": ["主唱", "吉他", "贝斯"], "cam": [0, -3.2, 1.2], "look": [0, 0, 1.2], "dur": "1+16", "action": "三人三格，斜线分屏。", "split": [
+      {"view": "dutch", "target": "吉他", "cast": ["吉他"], "size": "BU"},
+      {"view": "low", "target": "主唱", "cast": ["主唱"], "size": "BU"},
+      {"view": "dutch", "target": "贝斯", "cast": ["贝斯"], "size": "BU", "roll": -16}], "why": "同一拍里三个人同时出现"},
+    {"view": "wide_perspective", "target": "主唱", "dur": "1+16", "move": "HANDHELD", "chars": {"主唱": {"pose": "reach", "expr": "shout"}}, "action": "主唱把手伸向观众。", "ok": "正面收", "why": "观众席第一排的视角"},
+    {"view": "silhouette", "az": 0, "el": 4, "lens": 24, "target": "主唱", "size": "FS", "move": "TB", "dur": "3+08", "chars": {"主唱": {"pose": "arms_open"}}, "action": "尾音，逆光剪影。", "transition": "WO", "ok": "收尾", "why": "看不见表情，情绪留给观众"}
+  ]
+}

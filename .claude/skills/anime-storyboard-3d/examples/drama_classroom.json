@@ -1,0 +1,20 @@
+{
+  "title": "示范 A：放学后的摊牌（剧情戏）",
+  "aspect": "16:9", "fps": 24, "set": "classroom", "mood": "dusk",
+  "characters": [
+    {"id": "小澄", "hair": "#8f93a8", "eyes": "#c47a4a", "hairstyle": "bob", "height": 1.54, "pos": [-0.75, 0], "face": "阿凛", "expr": "sad"},
+    {"id": "阿凛", "hair": "#2f3350", "eyes": "#7a6fc0", "hairstyle": "long", "accent": "#4f78d6", "height": 1.64, "pos": [0.75, 0], "face": "小澄", "expr": "neutral"}
+  ],
+  "shots": [
+    {"view": "sky", "cam": [0, 0, 1.3], "look": [-9, 1.5, 3.2], "dur": "2+12", "action": "空镜：教室窗外的晚霞。", "se": "远处社团的练习声", "why": "先让观众喘口气，声音先把人带进教室"},
+    {"view": "two_shot", "size": "FS", "move": "TB", "dur": "3+12", "action": "两人隔着空出来的地板站着，谁也不先开口。", "why": "用中间的空地讲两人的距离，慢慢拉远让空地更大"},
+    {"view": "feet", "target": "小澄", "dur": "1+12", "action": "小澄的脚尖往后缩了一点。", "why": "脸上还在撑，脚先说实话"},
+    {"view": "ots", "target": "阿凛", "dur": "3+00", "dialogue": "阿凛：“你到底想不想继续？”", "why": "标准过肩，观众站在小澄这边挨问"},
+    {"view": "pov_down", "eye": "小澄", "target": "小澄", "move": "HANDHELD", "dur": "2+12", "action": "主观：小澄低头，看着自己发抖的手。", "se": "BGM 停，只剩呼吸声", "why": "不敢看对方；MyGO 第 3 话式的第一人称"},
+    {"view": "low", "target": "阿凛", "size": "BU", "move": "TU", "dur": "2+00", "dialogue": "阿凛：“说话啊！”", "chars": {"阿凛": {"expr": "shout"}}, "why": "仰拍加推近，压迫感来自小澄的感受"},
+    {"view": "eyes", "target": "小澄", "dur": "0+18", "action": "瞳孔一缩。", "chars": {"小澄": {"expr": "shock"}}, "why": "极短的插入，打断节奏"},
+    {"view": "dutch", "target": "小澄", "size": "BU", "move": "ORBIT", "amount": 40, "dur": "3+12", "dialogue": "小澄：“我不知道……”", "chars": {"小澄": {"expr": "cry", "pose": "hands_chest"}}, "why": "整场只歪这一次，留给崩溃点"},
+    {"view": "back_to_edge", "target": "阿凛", "dur": "2+12", "action": "阿凛别过脸，前面已经没有画面了。", "chars": {"阿凛": {"expr": "sad", "face": 80}}, "why": "视线贴边 = 没有退路"},
+    {"view": "high_steep", "target": "小澄", "size": "FS", "move": "CRANE_UP", "dur": "4+00", "cast": ["小澄"], "chars": {"小澄": {"pose": "crouch", "expr": "cry"}}, "se": "门关上的声音先进来", "transition": "L", "why": "升到高处，把她一个人留在格子地板上"}
+  ]
+}
