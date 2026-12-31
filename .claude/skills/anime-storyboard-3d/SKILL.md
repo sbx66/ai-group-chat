@@ -1,21 +1,30 @@
 ---
 name: anime-storyboard-3d
-description: 3D 动漫分镜（三渲二 / 赛璐璐，MyGO!!!!!、Ave Mujica 那种味道）：把大白话剧情变成专业分镜，并在 Blender 里自动搭小人、摆相机、渲染出分镜图、分镜表 PDF、动态分镜视频和可编辑的 .blend 工程。内置 40 多种机位（俯视、仰视、左右侧、背面、过肩、第一人称、荷兰角、鱼眼、监控、剪影、分屏等）和 20 种运镜。只要用户提到分镜、镜头、机位、视角、运镜、絵コンテ、storyboard、previz、Blender 摄像机、演唱会/LIVE 镜头、动漫构图，或者说“这段怎么拍”“镜头太平了”“要花里胡哨一点”，就用这个技能，即使没说“分镜”两个字。
+description: 3D 动漫分镜（三渲二 / 赛璐璐，MyGO!!!!!、Ave Mujica 那种味道）：全自动导演。丢一段剧情、台词或小说片段进来，自动分析情绪和人物强弱、决定每个镜头放哪里怎么拍，在 Blender 里搭小人、摆相机、渲染、自己审片重拍，交出分镜图、分镜表 PDF、动态分镜视频和可编辑的 .blend 工程。内置 40 多种机位（俯视、仰视、左右侧、背面、过肩、第一人称、荷兰角、鱼眼、监控、剪影、分屏等）和 20 种运镜。只要用户提到分镜、镜头、机位、视角、运镜、絵コンテ、storyboard、previz、Blender 摄像机、演唱会/LIVE 镜头、动漫构图，或者说“这段怎么拍”“把这段做成动画分镜”“自动分析一下怎么拍”“镜头太平了”“要花里胡哨一点”，就用这个技能，即使没说“分镜”两个字。
 ---
 
 # 3D 动漫分镜
 
 用户多半不懂行话，说的是感觉。你当导演：把感觉翻成镜头，渲染出来给他看，再用大白话解释。看得见的图比术语有用，所以尽快出图。
 
-## 流程
+## 流程（默认：全自动）
 
-1. **翻译需求**：用一两句话写出专业版任务（情绪、场景、时长、参考风格），术语后面跟大白话，然后直接做。没给剧情时，自己编一段原创小戏来演示，不要停下来问。
-2. **选镜头**：读 `references/directing.md`（按感觉找镜头、底线、节奏）。要 MyGO 味，再读 `references/mygo-style.md`。全部可用名字在 `references/shots.md`。
-3. **写 `shots.json`**：格式见下。从 `examples/drama_classroom.json`（剧情）或 `examples/live_chorus.json`（演唱会）改起最快。
-4. **体检**：`python3 scripts/check_shots.py shots.json`。错误必须改；提醒要判断，故意为之就在该镜头写 `"ok": "理由"`。
-5. **渲染**：`python3 scripts/run.py shots.json 输出目录`。加 `--animatic` 出视频。没有显卡时很慢，放后台跑，先用 `--res 480 --samples 4` 看小样。
-6. **自己看图**：打开 `overview.png` 逐格检查：主角是否清楚、有没有被挡、有没有空画面、情绪对不对。体检查不出“难看”，这一步不能省。改完用 `--only 3,5` 只重渲那几格（换一个输出目录，免得总表只剩这几格）。
-7. **交付**：给 `overview.png`、`storyboard.pdf`、`storyboard.blend`（有视频就加 `animatic.mp4`），并用大白话说两三个关键镜头为什么这么拍。
+用户丢来剧情，就一路做到出片，中途不停下来问。
+
+1. **翻译需求**：用一两句话写出专业版任务（情绪、场景、时长、参考风格），术语后面跟大白话，然后直接做。没给剧情就自己编一段原创小戏。
+2. **读剧情，拆节拍**：读 `references/auto-director.md`，写 `beats.json`。这一步是你的活，也最影响成片：谁在瞒什么、哪里是最高点、谁先绷不住。从 `examples/auto_rooftop.json`（剧情）、`auto_live.json`（演唱会）、`auto_two_scenes.json`（多场戏）改起最快。
+3. **开拍**：`python3 scripts/auto.py beats.json 输出目录`。选镜头、审片、重拍、出分镜表和视频都在里面。没有显卡时视频很慢，放后台跑：先加 `--no-video --res 480 --samples 4` 出图，满意了再出视频。
+4. **亲自看图**：打开 `overview.png` 逐格看，再对照 `director_notes.md`：情绪对不对、主角清不清楚、故事只看图能不能懂。脚本查得出遮挡，查不出难看。不行就改节拍重跑，或 `--swap 5` 只换第 5 格。
+5. **交付**：给 `overview.png`、`storyboard.pdf`、`storyboard.blend`（多场戏每场一个）、`animatic.mp4`，用大白话讲两三个关键镜头为什么这么拍。告诉他“第几格不喜欢直接说，我只换那一格”。
+
+## 手动模式
+
+用户要逐镜指定，或想精修时，自己写 `shots.json`：
+
+1. 选镜头：`references/directing.md`（按感觉找镜头、底线、节奏），全部名字在 `references/shots.md`。要 MyGO 味读 `references/mygo-style.md`。
+2. 从 `examples/drama_classroom.json` 或 `examples/live_chorus.json` 改起，格式见下。
+3. 体检：`python3 scripts/check_shots.py shots.json`。错误必须改；提醒要判断，故意的就在该镜头写 `"ok": "理由"`。
+4. 渲染：`python3 scripts/run.py shots.json 输出目录`，加 `--animatic` 出视频，`--only 3,5` 只渲那几格（换个输出目录，免得总表只剩这几格）。
 
 用户只想挑镜头或学镜头时，直接发 `assets/catalog.png`，不用渲染。
 

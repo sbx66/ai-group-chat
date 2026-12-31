@@ -1,0 +1,18 @@
+{
+  "title": "示范 C：天台上的谎（全自动导演）",
+  "style": "mygo", "flash": 2, "set": "rooftop", "mood": "dusk",
+  "place": "放学后的天台，风很大。",
+  "characters": [
+    {"id": "小澄", "hair": "#8f93a8", "eyes": "#c47a4a", "hairstyle": "bob", "height": 1.54},
+    {"id": "阿凛", "hair": "#2f3350", "eyes": "#7a6fc0", "hairstyle": "long", "accent": "#4f78d6", "height": 1.64}
+  ],
+  "beats": [
+    {"kind": "probe", "who": "阿凛", "heat": 3, "line": "你昨天为什么没来排练？", "what": "阿凛先开口，语气还算平静。"},
+    {"kind": "hide", "who": "小澄", "heat": 4, "line": "就是……有点感冒。", "what": "小澄笑着撒谎。", "body": "手指绞在一起。"},
+    {"kind": "confront", "who": "阿凛", "heat": 7, "power": 1, "line": "有人看见你在车站，跟她们在一起。", "what": "阿凛往前逼了一步。", "react": "小澄"},
+    {"kind": "silent", "who": "小澄", "heat": 6, "what": "谁也不说话，只有风声。", "se": "BGM 停，只剩风声"},
+    {"kind": "breakdown", "who": "小澄", "heat": 10, "power": -0.6, "line": "因为我怕你们不要我了！", "what": "小澄终于喊出来。", "react": "阿凛"},
+    {"kind": "leave", "who": "阿凛", "heat": 5, "face": "away", "what": "阿凛背过身，不让她看见自己的表情。"},
+    {"kind": "alone", "who": "小澄", "heat": 5, "pose": "crouch", "what": "天台上只剩小澄一个人蹲着。", "se": "铁门关上的声音"}
+  ]
+}

@@ -1,6 +1,10 @@
 # 资料来源
 
-2026-12-31 通过网络搜索查到。读到的是搜索引擎的摘录，**原文页面没有打开核对**（当时环境的网络白名单拦截）。要对外引用前，请先看原文。
+2026-12-31 查证。
+
+- **打开原文读过相关段落**：S4、S5、S6、S7、S8、S9，“延伸”里的 too.com 讲座简介和泉津井的摄影讲座，论文 S17–S20（论文只读了跟自动选镜头有关的部分）。
+- **只看过搜索摘录**：其余全部。其中 S1、S2、S3、S10 试过打开，网站连不上或拒绝自动访问。对外引用前请先看原文。
+- S5 是玩家的中文翻译，不是官方译文。
 
 - [S1] 编剧绫奈由仁子访谈（Febri）：https://febri.jp/topics/topics-bang-dream_mygo_6_2/
 - [S2] 作品特集（Comic Natalie）：https://natalie.mu/comic/pp/mygo03
@@ -18,6 +22,10 @@
 - [S14] 广角、长焦对角色的影响（资料汇总）：https://tarepan.hatenablog.com/entry/2024/08/19/224856
 - [S15] 相机角度的心理学实验（Baranowski & Hecht 2018）：https://experimental.psychologie.uni-mainz.de/files/2024/06/2018BaranowskiHecht_Camera_Angle.pdf
 - [S16]《罪恶装备 Xrd》美术讲座（GDC 2015）：https://www.ggxrd.com/Motomura_Junya_GuiltyGearXrd.pdf
+- [S17] FilmFlow（多角色自动运镜，带审片反馈）：https://arxiv.org/html/2610.30753v1
+- [S18] CinemaTraj（3D 场景里避碰撞、避遮挡的运镜）：https://arxiv.org/pdf/2607.26910
+- [S19] Camera Artist（逐镜递推生成分镜）：https://arxiv.org/pdf/2604.09195
+- [S20] PACE（剧本拆解成结构化分镜）：https://arxiv.org/pdf/2609.19853
 
 延伸：
 - Sanzigen 讲座“3DCG 动画师如何成为演出家”（从剧本直接做 3D 画分镜，最对口）：https://www.youtube.com/watch?v=JbcJjroa0Gg ，简介 https://www.too.com/atsuc/y2023/2023-b/2023-b-3.html

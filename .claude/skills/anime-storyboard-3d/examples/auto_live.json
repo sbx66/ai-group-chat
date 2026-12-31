@@ -1,0 +1,19 @@
+{
+  "title": "示范 D：第一次唱给你听（全自动导演 · 演唱会）",
+  "style": "wild", "flash": 3, "set": "stage", "mood": "stage", "bpm": 150,
+  "place": "小剧场，灯刚亮。",
+  "characters": [
+    {"id": "主唱", "hair": "#8f93a8", "eyes": "#c47a4a", "hairstyle": "bob", "height": 1.54, "pose": "sing", "expr": "closed"},
+    {"id": "吉他", "hair": "#e0a0b8", "eyes": "#6a86b8", "hairstyle": "long", "accent": "#3fa7c9", "height": 1.60, "pose": "guitar", "expr": "smile"},
+    {"id": "贝斯", "hair": "#d9b98a", "eyes": "#5f8f74", "hairstyle": "pony", "accent": "#e0b23c", "height": 1.63, "pose": "guitar", "expr": "neutral"},
+    {"id": "鼓手", "hair": "#2c2f45", "eyes": "#9a6fc0", "hairstyle": "short", "accent": "#b04a5a", "height": 1.60, "pose": "drums", "expr": "angry"}
+  ],
+  "beats": [
+    {"kind": "arrive", "who": "主唱", "heat": 2, "what": "灯亮，四个人站定。", "se": "台下安静下来"},
+    {"kind": "alone", "who": "主唱", "heat": 4, "expr": "closed", "what": "主唱闭着眼，手抖。", "cast": ["主唱"], "dur": 2.4},
+    {"kind": "sing", "who": "主唱", "heat": 6, "line": "（主歌第一句）", "what": "声音很小，但唱出来了。", "react": ["贝斯", "吉他"]},
+    {"kind": "climax", "who": "主唱", "heat": 10, "power": 0.8, "line": "（副歌！）", "what": "副歌炸开。"},
+    {"kind": "sing", "who": "吉他", "heat": 8, "expr": "smile", "what": "吉他转头对贝斯笑。", "react": "贝斯"},
+    {"kind": "comfort", "who": "主唱", "heat": 7, "expr": "cry", "what": "最后一个音，主唱哭着笑了。"}
+  ]
+}

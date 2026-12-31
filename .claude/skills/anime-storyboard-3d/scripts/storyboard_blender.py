@@ -1048,6 +1048,68 @@ def main(argv):
             msg = "主角的脸被 %s 挡住（多半是相机钻进了道具）。换个角度、换焦距，或挪一下站位" % ob.name
             e["notes"].append(msg)
             print("STORYBOARD: [提醒] C%s %s" % (e["cut"], msg), flush=True)
+    def look_check(e, sh):
+        """审片：开头和结尾各查一次。see = 主角的脸（或手脚）有几成看得见；junk = 画面被近处杂物糊住几成。"""
+        key = L.solve(project, sh)
+        s, dg = key["s"], None
+        if s["mode"] in ("empty", "fixed", "pov_down") or sh.get("split"):
+            return None
+        n, own = e["frames"], "Cut%s_" % sh["cut"]
+        ids = s["target"] if isinstance(s["target"], list) else [s["target"]]
+        names = {o.name: i for i in ids if i in mine for o in [mine[i]] + list(mine[i].children_recursive)}
+        see, junk = 1.0, 0.0
+        def cast_ray(o, way, left):
+            for _ in range(12):
+                if left <= 0.01:
+                    return None, 0
+                hit, p, _n, _i, ob, _m = scene.ray_cast(dg, o, way, distance=left)
+                if not hit:
+                    return None, 0
+                nm = ob.name
+                if nm.split(".")[0] not in ("Beams", "Rain", "Walls", "Clouds", "Sky") and "_halo" not in nm and "_fg" not in nm and "_mirror" not in nm:
+                    return nm, (p - o0).length
+                left -= (p - o).length + 0.002
+                o = p + way * 0.002
+            return None, 0
+        for t in (0.0, 1.0):
+            if t == 0 and s["move"] in ("PAN", "WHIP", "TILT_UP", "TILT_DOWN", "TRIPLE"):
+                continue
+            scene.frame_set(e["start"] + round(t * (n - 1)))
+            dg = bpy.context.view_layer.depsgraph
+            c = L.camera_at(project, sh, key, t, n, fps)
+            m = cam_matrix(c)
+            o0 = m.translation.copy()
+            right, up = m.to_3x3() @ Vector((1, 0, 0)), m.to_3x3() @ Vector((0, 1, 0))
+            faces = []
+            for i in ids:
+                J, st = L.world_joints(project, sh, i), L.char_state(project, sh, i)
+                h, w = st["height"], Vector((*st["walk"], 0)) * t
+                mid = Vector(key["look"] if s.get("part") else J["head"]) + (w if not s.get("part") else Vector())
+                r = (0.02 if s.get("part") else 0.035) * h
+                ok = 0
+                for a, b in ((0, 0), (-1, 0), (1, 0), (0, -1), (0, 1)):
+                    q = mid + right * a * r + up * b * r
+                    nm, _d = cast_ray(o0, (q - o0).normalized(), (q - o0).length - 0.02)
+                    ok += nm is None or own + str(i) in nm or names.get(nm) == i
+                faces.append(ok / 5.0)
+            # 群像看“几个人露了脸”，单人看“这张脸露了几成”
+            see = min(see, sum(x >= 0.4 for x in faces) / len(faces) if len(faces) > 2 else min(faces))
+            if s["mode"] not in ("ots",) and not s.get("fg"):
+                bad = 0
+                for a in range(6):
+                    for b in range(4):
+                        q = cam_rect(m, c["lens"], asp, 1.0, (a + .5) / 6, (b + .5) / 4, 1, 1)[0]
+                        nm, d = cast_ray(o0, (q - o0).normalized(), key["focus"] * 0.5)
+                        bad += nm is not None and nm != "Floor" and not any(own + str(i) in nm for i in ids) and nm not in names
+                junk = max(junk, bad / 24.0)
+        return dict(see=round(see, 2), junk=round(junk, 2))
+
+    for e in manifest:
+        e["look"] = look_check(e, shots[manifest.index(e)])
+    if "--probe" in argv:
+        json.dump(dict(fps=fps, total=total, step=step, shots=[{k: v for k, v in e.items() if k != "_groups"} for e in manifest]), open(os.path.join(out, "manifest.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+        print("STORYBOARD: OK")
+        return
     for e in manifest:
         gs = e.pop("_groups", None)
         if only and str(e["cut"]) not in only.split(","):

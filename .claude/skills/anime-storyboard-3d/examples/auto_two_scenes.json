@@ -1,0 +1,18 @@
+{
+  "title": "示范 E：镜子里的人（两场连拍）",
+  "style": "mujica", "flash": 3,
+  "characters": [
+    {"id": "真白", "hair": "#e8e4f0", "eyes": "#a04a5a", "hairstyle": "long", "height": 1.58},
+    {"id": "千夜", "hair": "#2b2436", "eyes": "#c9a23c", "hairstyle": "twin", "accent": "#8a3b5c", "height": 1.55}
+  ],
+  "scenes": [
+    {"title": "深夜的房间", "set": "room", "mood": "night", "place": "真白的房间，没开灯。", "beats": [
+      {"kind": "eerie", "who": "真白", "heat": 5, "what": "真白盯着前面，好像听见了什么。", "cast": ["真白"]},
+      {"kind": "threat", "who": "千夜", "heat": 7, "power": 0.9, "line": "你终于发现了。", "what": "千夜站在她身后的暗处。", "react": "真白"},
+      {"kind": "reveal", "who": "千夜", "heat": 9, "line": "从一开始，就没有什么“我们”。", "react": "真白"}]},
+    {"title": "雨里追", "set": "street", "mood": "rain", "place": "下雨的街。", "beats": [
+      {"kind": "action", "who": "真白", "heat": 7, "pose": "run", "walk": [0, -3], "cast": ["真白"], "what": "真白冲进雨里。"},
+      {"kind": "argue", "who": "真白", "heat": 9, "line": "你把她还给我！", "pose": "stand", "pos": [-0.7, 0], "react": "千夜"},
+      {"kind": "silent", "who": "千夜", "heat": 6, "expr": "smirk", "what": "千夜只是笑。"}]}
+  ]
+}
