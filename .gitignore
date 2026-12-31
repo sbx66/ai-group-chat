@@ -1,3 +1,4 @@
 *.exe
 *.test
 聊天记录*.json
+__pycache__/
